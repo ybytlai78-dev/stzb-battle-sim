@@ -31,7 +31,7 @@ const CASES: Array<{ label: string; skillId: string; path: PathPart[]; growth: n
     growth: 1.1,
   },
   { label: '辞后定朝 · 女性防御', skillId: 'cihou_dingchao', path: ['onActSegments', 1, 'output', 3, 'status', 'growthRate'], growth: 0.225 },
-  { label: '守静却敌 · 第 8 回合策略伤害', skillId: 'shoujing_quedi', path: ['delayedOutputs', 1, 'output', 0, 'growthRate'], growth: 0.7 },
+  { label: '守静却敌 · 第 8 回合策略伤害', skillId: 'shoujing_quedi', path: ['delayedOutputs', 3, 'output', 0, 'growthRate'], growth: 0.7 },
   { label: '计谕废立 · 第二段策略伤害', skillId: 'jiyu_fuili', path: ['output', 3, 'growthRate'], growth: 1.3 },
   { label: '锦车持节 · 发动率', skillId: 'jinche_chijie', path: ['roundStartChance', 'growthRate'], growth: 0.125 },
   { label: '帝临回光 · 分兵', skillId: 'diling_huiguang', path: ['delayedOutput', 'output', 2, 'status', 'growthRate'], growth: 0.375 },

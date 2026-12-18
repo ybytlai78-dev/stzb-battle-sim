@@ -14,6 +14,7 @@ import {
   emptySlot,
   renderHeroPool,
   resetHeroPoolView,
+  ADJUSTED_HEROES_202612,
   type EditorHandlers,
   type EditorState,
 } from '../web/teamEditor';
@@ -149,5 +150,27 @@ describe('武将池筛选/搜索跨重渲染保持', () => {
     expect(onTags(again.pool)).toEqual([]);
     expect(again.input.value).toBe('');
     expect(cards(again.pool).length).toBe(HEROES.length);
+  });
+
+  it('12月调整武将默认置顶，并只在池卡上标注「调整」', () => {
+    const { pool } = mount();
+    const visible = cards(pool);
+    expect(visible.slice(0, ADJUSTED_HEROES_202612.length).map((c) => c.dataset.heroId)).toEqual([
+      ...ADJUSTED_HEROES_202612,
+    ]);
+    const badged = visible.filter((c) => c.querySelector('.adjust-badge')?.textContent === '调整');
+    expect(badged.map((c) => c.dataset.heroId)).toEqual([...ADJUSTED_HEROES_202612]);
+  });
+
+  it('搜索/筛选后调整武将仍排在结果前部，且身份不变', () => {
+    const { pool, input } = mount();
+    typeQuery(input, '张');
+    const names = cards(pool);
+    const isAdjusted = (c: HTMLElement): boolean =>
+      (ADJUSTED_HEROES_202612 as readonly string[]).includes(c.dataset.heroId!);
+    const firstOther = names.findIndex((c) => !isAdjusted(c));
+    expect(firstOther).toBeGreaterThan(0);
+    expect(names.slice(firstOther).some(isAdjusted)).toBe(false);
+    expect(names.filter((c) => c.querySelector('.adjust-badge')).every(isAdjusted)).toBe(true);
   });
 });

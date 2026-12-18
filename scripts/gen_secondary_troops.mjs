@@ -82,6 +82,10 @@ for (const lh of localHeroes) {
   rows.push({ id: lh.id, name: lh.name, troops: hit.troops, season: hit.season });
 }
 
+// 2026-12 爽玩版平衡调整：陆逊【火势风威】可转换高级兵种 重步兵→长弓兵（另一方向长枪兵不变）
+const h478 = rows.find((r) => r.id === 'h478' && r.name === '陆逊');
+if (h478) h478.troops = ['长弓兵', '长枪兵'];
+
 // 未上线五星（官方表内 is_release=0、本仓库暂未收录）—— 用户已定一并入库。
 // 只收「真正有两个人形转换方向的武将条目」：排除 NPC「侍卫」与活动/纪念卡（率土X载、百家纵横…）。
 // 「名将」是用户点名的条目，虽为占位名也一并收。

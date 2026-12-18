@@ -457,7 +457,7 @@ export function heroMainSkillName(hero: HeroJson): string {
  *     战法名与描述走 `card.title` 悬浮提示。
  *  @param level 展示等级（武将池传该武将当前上阵等级，缺省 40＝引擎默认等级）
  *  @param offlineNote 下架原因；有值时姓名后加「下架」角标（配将池「显示下架武将」开关打开时） */
-function heroCardHtml(hero: HeroJson, level = 40, offlineNote?: string): string {
+function heroCardHtml(hero: HeroJson, level = 40, offlineNote?: string, adjusted = false): string {
   const art = portraitSrc(hero.id) || '';
   const frame = cardFrameSrc();
   const sp = hero.tags.includes('sp');
@@ -469,6 +469,7 @@ function heroCardHtml(hero: HeroJson, level = 40, offlineNote?: string): string 
         <img class="fac" data-faction="${hero.faction}" alt="${hero.faction}" src="${factionIconSrc(hero.faction)}" />
         <div class="n">${hero.name}${tag}</div>
         ${sp ? '<div class="sp-badge">SP</div>' : ''}
+        ${adjusted ? '<div class="adjust-badge">调整</div>' : ''}
         <div class="stars">★★★★★</div>
         <div class="bar">
           <span class="lv"><i>Lv.</i>${level}</span>
@@ -873,6 +874,20 @@ let poolShowOffline = false;
 const poolFilter: HeroFilter = { faction: new Set(), type: new Set() };
 let poolQuery = '';
 
+/** 2026-12 主战法平衡调整涉及的武将：池内置顶，并标注「调整」。 */
+export const ADJUSTED_HEROES_202612 = [
+  'h478', // 5星·吴·陆逊S2
+  'h808', // 5星·吴·孙权XP
+  'h800', // 5星·蜀·蒋琬XP
+  'h22', // 5星·蜀·张飞
+  'h475', // 5星·魏·郝昭
+  'h372', // 5星·群·妲己
+  'h648', // 5星·吴·张昭
+  'h670', // 5星·群·袁绍
+  'h705', // 5星·晋·杜预
+] as const;
+const ADJUSTED_RANK_202612 = new Map<string, number>(ADJUSTED_HEROES_202612.map((id, i) => [id, i]));
+
 /** 清空武将池筛选与搜索词（池内「重置」按钮；测试用来隔离模块级状态） */
 export function resetHeroPoolView(): void {
   poolFilter.faction.clear();
@@ -959,12 +974,15 @@ export function renderHeroPool(state: EditorState, h: EditorHandlers, searchSlot
   const draw = () => {
     grid.innerHTML = '';
     const q = input.value.trim().toLowerCase();
-    for (const hero of poolHeroes()) {
+    const heroes = [...poolHeroes()].sort(
+      (a, b) => (ADJUSTED_RANK_202612.get(a.id) ?? 999) - (ADJUSTED_RANK_202612.get(b.id) ?? 999)
+    );
+    for (const hero of heroes) {
       if (!heroMatchesFilter(hero, poolFilter, q)) continue;
       const reason = offlineReason(hero);
       const card = document.createElement('div');
       card.className = 'hero-card' + (reason ? ' offline' : '') + (picked.has(hero.id) ? ' picked' : '');
-      card.innerHTML = heroCardHtml(hero, levelOf.get(hero.id) ?? 40, reason);
+      card.innerHTML = heroCardHtml(hero, levelOf.get(hero.id) ?? 40, reason, ADJUSTED_RANK_202612.has(hero.id));
       card.title = reason
         ? `【已下架 · 调试显示】${reason}\n${heroMainSkillName(hero)}｜${hero.skillDesc || ''}`
         : `${heroMainSkillName(hero)}｜${hero.skillDesc || ''}`;

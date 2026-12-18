@@ -40,7 +40,14 @@ import { isFacilitySource } from './facility-source';
 import { asSubSkillOf, labelSubSkillEvents } from './subSkill';
 import { TREASURES_BY_ID, TREASURE_LEVEL_DEFAULT, treasureEffectValue } from '../data/treasures';
 import type { TreasureType } from '../data/treasures';
+import { TITLE_REGISTRY } from '../data/titles';
 import { nearestEnemy, skillTargets, distanceBetween, adjacentUnits, sameSideDistance, attackRangeOf, attackTargetsInRange, attackDistanceBetween, skillRangeOf, POSITION_INDEX, unitsInSkillRange } from './target';
+
+const TITLE_SOURCE_PREFIX = 'title:';
+
+function isTitleSourceId(id: string): boolean {
+  return id.startsWith(TITLE_SOURCE_PREFIX);
+}
 
 /**
  * 「我军全体士气提升时」触发（佐命晋武，裴秀）：本侧任意单位被施加**正**士气提升后，
@@ -561,6 +568,21 @@ export function outputConditionMatches(
     // 未佩戴宝物 → '其他'（官方「其余宝物或未授予」与「其他」同类）。
     if (cond.casterTreasureKinds && cond.casterTreasureKinds.length > 0) {
       if (!cond.casterTreasureKinds.includes(casterTreasureKind(caster))) return false;
+    }
+    if (cond.casterPositions && cond.casterPositions.length > 0) {
+      if (!cond.casterPositions.includes(caster.general.position)) return false;
+    }
+    const foes = caster.side === 'my' ? ctx.enemyTeam : ctx.myTeam;
+    const aliveHasAny = (foesToCheck: UnitState[], wanted: StatusType[]): boolean =>
+      foesToCheck.some((u) => u.alive && u.statuses.some((s) => wanted.includes(s.type)));
+    if (cond.enemyHasAnyStatuses && cond.enemyHasAnyStatuses.length > 0) {
+      if (!aliveHasAny(foes, cond.enemyHasAnyStatuses)) return false;
+    }
+    if (cond.enemyAllHaveStatuses && cond.enemyAllHaveStatuses.length > 0) {
+      if (
+        foes.length !== 3 ||
+        foes.some((u) => !u.alive || !u.statuses.some((s) => cond.enemyAllHaveStatuses!.includes(s.type)))
+      ) return false;
     }
     return true;
   };
@@ -3354,6 +3376,8 @@ export function actUnit(ctx: CombatContext, unit: UnitState): void {
     endUnitAct(ctx, unit); // 行动开始前阵亡：本次行动未生效，跳过状态递减
     return;
   }
+  // 勠力同心「我方大营每次行动前」：只处理显式声明 atActorActStart 的配置；发动主动/追击后的触发仍在原钩子保留
+  triggerDapingCastBuffOnActStart(ctx, unit);
   // 0. 行动中施加的状态：在这里先结算「下次行动前递减」类——
   //    第 2 组（控制/属性/增减伤/无视防御/连击/分兵）先清到期项、再递减；窗口/时点型（priority/counter）即时移除；
   //    第 1 组 + 其余行动计数型只标记，待本次行动完全生效后再由 tickStatusesOnActEnd 递减（三出口统一调用）。
@@ -4022,13 +4046,16 @@ function inflictStatusCore(
   // 不得被判同类取较高吞掉（用户口径 2026-09-16：【攻击伤害提高】+【主动战法伤害提高】直接相加）。
   // 非增减伤一律 undefined → 不进这道闸门，属性类/控制类行为不变。
   const incomingClass = createClassKey(create);
-  const sameType = target.statuses.find(
+  // 称号特殊效果（2026-12 桃园结义）与任何战法互不冲突：双向跳过「同类取较高」；
+  // 同源叠层仍走 above 的 sameSource 分支。
+  const sameType = isTitleSourceId(sourceSkillId) ? undefined : target.statuses.find(
     (s) =>
       s.type !== 'first_aid' &&
       s.type !== 'rest' &&
       s.type === type &&
       s.sourceSkillType === sourceSkillType &&
       s.sourceSkillId !== sourceSkillId &&
+      !isTitleSourceId(s.sourceSkillId) &&
       // 宝物 / 陈寿特性「与任何来源都不冲突」是对称的：它们作为**既有方**时也不能被别的战法
       // 判成同类去「取较高」，否则宝物给的一条减伤会把战法叠层吞掉（2026-10-17 报障：
       // 鲁肃 济世 5% 减伤 → 同仇敌忾每层被判「减伤冲突，数值取较高 0.05」，层数永远叠不上去）。
@@ -7909,6 +7936,27 @@ function triggerPrepareStartHooks(ctx: CombatContext, unit: UnitState, castSkill
 }
 
 /**
+ * 勠力同心 2026-12 调整：「我方大营每次行动前」给指定站位友军叠层。
+ * 只在行动者仍存活时调用，沿用与发动后触发相同的配置和同源叠层规则。
+ */
+function triggerDapingCastBuffOnActStart(ctx: CombatContext, actor: UnitState): void {
+  if (!actor.alive) return;
+  const allies = actor.side === 'my' ? ctx.myTeam : ctx.enemyTeam;
+  for (const holder of allies) {
+    if (!holder.alive) continue;
+    for (const id of holder.general.commandSkillIds) {
+      const skill = resolveSkill(ctx, id);
+      const cfg = skill?.dapingCastBuff;
+      if (!skill || !cfg?.atActorActStart || !cfg.actorPositions.includes(actor.general.position)) continue;
+      for (const t of allies) {
+        if (!t.alive || !cfg.targetPositions.includes(t.general.position)) continue;
+        inflictStatus(ctx, t, cfg.status, skill.type, skill.id, holder.general.id);
+      }
+    }
+  }
+}
+
+/**
  * 「成功发动主动 / 追击战法后」钩子（乘间击隙 / 勠力同心 / 胜兵求战）：
  * - `afterMainActiveStacks`：携带者**主动主战法**发动后同源叠层，满层触发一次 `triggerOutput` 并清空状态；
  *   ⚠️ 层数计数走 `ctx.mainActiveCastCounters`（独立于增伤状态，冲突被拒也照样叠层 / 出伤）；
@@ -10616,11 +10664,13 @@ export function triggerActiveSkill(
   // 令无空悬：每次试图发动主动战法时（进入判定即算，无论发动率结果）
   triggerActiveAttemptHooks(ctx, unit);
   if (!unit.alive) return;
-  // 发动率递减（威震河朔）：每次成功发动后基础率 −decay，可叠、最低 0（在 trigger_boost 与士气之前）
+  // 发动率按此前成功发动次数修正（威震河朔 −decay / 自擅江表 +boost），在 trigger_boost 与士气之前
   const decayPerCast = skill.triggerRateDecayPerCast ?? 0;
-  const castCount = decayPerCast > 0 ? (ctx.skillCastCounters?.get(`${unit.general.id}:${skill.id}`) ?? 0) : 0;
+  const boostPerCast = skill.triggerRateBoostPerCast ?? 0;
+  const castCount = decayPerCast > 0 || boostPerCast > 0 ? (ctx.skillCastCounters?.get(`${unit.general.id}:${skill.id}`) ?? 0) : 0;
   const rolled = rollTriggerRate(ctx.rng, skill.triggerRate);
-  const decayed = decayPerCast > 0 ? Math.max(0, rolled - decayPerCast * castCount) : rolled;
+  let decayed = decayPerCast > 0 ? Math.max(0, rolled - decayPerCast * castCount) : rolled;
+  if (boostPerCast > 0) decayed = Math.min(1, decayed + boostPerCast * castCount);
   // 发动率提升：乘算（难知如阴）或加算封顶（动如雷震），再乘士气系数
   const base = boostedBaseRate(unit, 'active', decayed, skill);
   const morale = effectiveMorale(unit);
@@ -11363,8 +11413,8 @@ function executeSkillWithTargets(
     undefined,
     recastRewrite
   );
-  // 每次成功发动后计数 +1（及锋而试 / 自擅江表**段级**递增；结算中读到的即此前发动次数）
-  if (skill.damageRatePerCast != null || hasRatePerCastSegment(skill.output)) {
+  // 每次成功发动后计数 +1（及锋而试 / 自擅江表伤害与发动率递增；结算中读到的即此前发动次数）
+  if (skill.damageRatePerCast != null || skill.triggerRateBoostPerCast != null || hasRatePerCastSegment(skill.output)) {
     ctx.skillCastCounters ??= new Map();
     const key = `${unit.general.id}:${skill.id}`;
     ctx.skillCastCounters.set(key, (ctx.skillCastCounters.get(key) ?? 0) + 1);
@@ -11809,6 +11859,28 @@ function triggerOnHeal(ctx: CombatContext, target: UnitState): void {
   }
 }
 
+/**
+ * 称号「桃园结义」特殊效果（2026-12）：任一有效三人组在同一队时，我军单位每次实际受到恢复后，
+ * 给受恢复者叠 1 层「受到伤害降低 5%」，最多 20 层；称号状态与常规战法互不冲突，同源正常叠层。
+ */
+function applyTitleHealEffects(ctx: CombatContext, target: UnitState): void {
+  const team = target.side === 'my' ? ctx.myTeam : ctx.enemyTeam;
+  const present = new Set(team.map((u) => u.general.id));
+  for (const title of TITLE_REGISTRY) {
+    const cfg = title.onHealDamageReduce;
+    if (!cfg) continue;
+    const groups = title.trios?.length ? title.trios : [title.memberIds];
+    if (!groups.some((ids) => ids.every((id) => present.has(id)))) continue;
+    inflictStatus(
+      ctx,
+      target,
+      { type: 'damage_reduce', rate: cfg.rate, duration: 999, stack: true, maxStacks: cfg.maxStacks },
+      'passive',
+      `${TITLE_SOURCE_PREFIX}${title.id}`
+    );
+  }
+}
+
 /** 恢复兵力（heal/持续急救统一入口）：配置了伤兵机制时只能从伤兵池恢复——死亡兵力（totalDead）不可恢复，
  *  实际恢复量 = min(请求量, 伤兵池剩余, 兵力缺口) 且扣减伤兵池；
  *  未配置机制（直接构造 ctx 的单元测试）时保持旧行为：恢复只受兵力上限限制。
@@ -11843,6 +11915,7 @@ export function recoverTroops(ctx: CombatContext, target: UnitState, amount: num
   }
   if (recoverable > 0 && caster) applyTreasureHealOnTarget(ctx, caster, target);
   if (recoverable > 0) triggerOnHeal(ctx, target);
+  if (recoverable > 0) applyTitleHealEffects(ctx, target);
   return recoverable;
 }
 

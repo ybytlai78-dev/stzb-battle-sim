@@ -18,6 +18,7 @@ import { SKILL_DESCS } from '../web/heroes';
  *   - 战法参数过时、与描述脱节 → 红
  *   若**有依据地**修改了数值（例如官方改版），应同步重跑生成脚本刷新基准，
  *   而不是把断言放宽 —— 基准是包内实测值，不是「当前实现」的快照。
+ *   2026-12 官方平衡调整涉及的不动如山/威震河朔/自擅江表 5 项旧值已按官方公告刷新。
  */
 describe('战法描述数值 ↔ 包内参数基准', () => {
   const baseline = descBaseline as Record<string, Record<string, number>>;

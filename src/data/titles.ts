@@ -9,6 +9,8 @@ export interface TitleDef {
   /** 解包登记的有效三人组。队伍 id 集合盖住其中一组即生效。 */
   trios: readonly (readonly string[])[];
   effects: Array<{ stat: keyof FormationBonus; amount: number }>;
+  /** 2026-12 桃园结义称号特殊效果：我军全体实际受到恢复后，受恢复者获得可叠层的受到伤害降低 */
+  onHealDamageReduce?: { rate: number; maxStacks: number };
 }
 
 /** 五星武将称号。点数来自 tb_cfg_skill_detail（原值/100）。 */
@@ -740,6 +742,7 @@ export const TITLE_REGISTRY: TitleDef[] = [
       ['h22', 'h26', 'h803'],
     ],
     effects: [{ stat: 'defense', amount: 40 }],
+    onHealDamageReduce: { rate: 0.05, maxStacks: 20 },
   },
   {
     id: 't293974',

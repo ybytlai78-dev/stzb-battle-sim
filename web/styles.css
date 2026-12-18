@@ -905,6 +905,19 @@ main {
   border: 1px solid var(--gold);
   border-radius: 2px;
 }
+.hero-card .adjust-badge {
+  position: absolute;
+  right: 5%;
+  top: 15%;
+  font-size: 8px;
+  line-height: 1.4;
+  padding: 0 3px;
+  color: #2a2112;
+  background: var(--gold-bright);
+  border-radius: 2px;
+  font-weight: 700;
+  box-shadow: 0 0 4px rgba(0, 0, 0, .45);
+}
 .hero-card .stars {
   position: absolute;
   right: 6%;

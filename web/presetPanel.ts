@@ -502,6 +502,9 @@ export function openPresetPanel(deps: PresetPanelDeps): PresetPanelHandle {
         if (presetId) {
           selectedId = presetId;
           tab = 'mine'; // 识图结果存进「我的预设」，直接切过去看刚认出来的那一条
+          const saved = deps.getPresets().find((p) => p.id === presetId);
+          // 识图确认卡上的「落哪一队」不只给预设打标签：保存后还要真正替换所选队伍的槽位。
+          if (saved) deps.apply(saved, saved.side);
         }
         renderList();
         renderDetail();

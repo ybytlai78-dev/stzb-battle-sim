@@ -19,6 +19,9 @@ const genAssetVer = {
 
 export default defineConfig({
   plugins: [genAssetVer],
+  resolve: {
+    alias: [{ find: /^onnxruntime-web$/, replacement: 'onnxruntime-web/wasm' }],
+  },
   build: {
     rollupOptions: {
       input: {
