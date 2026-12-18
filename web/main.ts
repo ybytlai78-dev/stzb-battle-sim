@@ -73,6 +73,7 @@ import { closePlayback, isPlaybackOpen, openPlayback } from './playback/playback
 import { SITE_VERSION } from './changelog';
 import { maybeAutoOpenAnnouncement, openAnnouncementPanel, syncAnnouncementBadge } from './announcement';
 import { maybeAutoOpenDisclaimer, openDisclaimerPanel } from './disclaimer';
+import { maybeAutoOpenMobileDownload } from './mobileDownload';
 import { onBootExit, startBootSplash } from './splash';
 
 // 启动加载页：先播水墨动画，同时把武将画像拉进缓存（DOM/样式在 index.html 内联，
@@ -960,6 +961,8 @@ export function initApp(root?: HTMLElement): void {
     syncAnnouncementBadge();
     // 声明：首次进入自动弹一次；公告弹窗正开着时让路（本次不弹也不记账，下次再弹）→ 不叠两个遮罩
     maybeAutoOpenDisclaimer();
+    // 手机浏览器：自动提示下载安卓安装包；若公告 / 声明还开着，等它们关掉再弹，避免遮罩叠加
+    maybeAutoOpenMobileDownload();
   });
 }
 

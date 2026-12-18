@@ -4556,3 +4556,22 @@ header.app .season-pick select:focus-visible { outline: 2px solid var(--gold-bri
   .slot-card .slot-art-video { display: none; }         /* 同上：槽位卡退回封面 */
   .sum-hero video.sh-art { display: none; }             /* 战报卡退回封面（底色由 .sh-art 的 background 兜底） */
 }
+
+/* 手机浏览器访问提示（web/mobileDownload.ts） */
+.modal.mobile-download-modal { width: min(430px, 92vw); }
+.mobile-download-body { padding: 16px 18px 18px; }
+.mobile-download-lead {
+  margin: 0 0 8px;
+  color: var(--color-text);
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.6;
+  letter-spacing: .5px;
+}
+.mobile-download-desc { margin: 0; color: var(--color-text-muted); font-size: 13px; line-height: 1.8; }
+.mobile-download-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin-top: 16px; }
+.mobile-download-actions .btn { text-decoration: none; }
+@media (max-width: 420px) {
+  .mobile-download-actions { flex-direction: column-reverse; }
+  .mobile-download-actions .btn { width: 100%; min-height: 40px; }
+}
