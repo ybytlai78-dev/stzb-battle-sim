@@ -1,14 +1,14 @@
 /**
  * 预设识图 · 识别结果 → 预设槽位（纯逻辑，无 DOM、不 import 引擎）
  * ---------------------------------------------------------------------------
- * 用户口径（2026-10-21）：
- *   ① 上传游戏「阵容详情」截图 → 识别 **三将 / 红度 / 每人三个战法**；
+ * 用户口径（2026-12-19 改版）：
+ *   ① 上传「配将台阵容 / 部队阵容」截图 → 用**本地脚本**识别 **三将 / 每人战法**；
  *   ② 兵种转换、兵系特性、宝物、加点**一律不识别**（用户自己在配将区加）；
- *   ③ **等级不识别，固定 40 级**；
+ *   ③ 识别出的武将**默认白板（红度 0）**、**等级固定 40 级**；
  *   ④ 识别结果落进「我的预设」（可删），落库前先给确认卡。
  *
  * 纪律（与 `web/advisor/box.ts` / `web/teamScan.ts` 同一条，别在这里另立一套）：
- *   · **模型只负责报名字**（武将名 / 战法名 / 星数），名字 → 库内 id 一律由本文件的
+ *   · **识别只负责报名字**（武将名 / 战法名，SP / XP 前缀来自画像旁的字标），名字 → 库内 id 一律由本文件的
  *     确定性对齐决定（`matchHero` / `matchSkill`，同名多版列候选、绝不猜）；
  *   · **主战法绝不进 `extraSkillIds`**：`buildGeneral` 已按武将 `mainSkillId` 自带挂一次，
  *     cfg 里再带一份会被引擎判定两次（实测太史慈方阵突击 200 场：6.6 次 / 3524 伤害 vs 3.0 次 / 1551，
@@ -190,6 +190,11 @@ export interface MatchTeamScanOpts {
    * 给了就**跳过同名对齐**直接用这个 id（`candidates` 一并清空），其余口径不变。
    */
   heroOverrides?: Partial<Record<ScanPosition, string>>;
+  /**
+   * 本地脚本只能认库内已有的战法名：没学满 3 个（如只有 2 个、「可学习」空槽）是正常情况，
+   * 给了就不再报「只读到 N 个战法（应为 3 个）」的误报。缺省仍按旧口径提示。
+   */
+  allowMissingSkills?: boolean;
 }
 
 /**
@@ -300,7 +305,7 @@ export function matchTeamScan(raw: TeamScanJson, opts: MatchTeamScanOpts = {}): 
         slot: i,
       });
     });
-    if (names.length && names.length < SCAN_SKILLS) {
+    if (!opts.allowMissingSkills && names.length && names.length < SCAN_SKILLS) {
       issues.push({ level: 'warn', rule: 'skill-count', message: `${hero?.name ?? heroName} 只读到 ${names.length} 个战法（应为 3 个）`, slot: i });
     }
 

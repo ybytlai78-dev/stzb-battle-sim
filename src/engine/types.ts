@@ -152,6 +152,12 @@ export interface OutputCondition {
    * 未佩戴宝物视为 `'其他'`，故「其余宝物或未授予」分支写 `['扇', '其他']`。
    */
   casterTreasureKinds?: TreasureType[];
+  /** 施法者当前站位属于其一才满足（节段生效条件，区别于 BaseSkill.casterPositions 的整战法失效） */
+  casterPositions?: Position[];
+  /** 敌方至少 1 名存活单位带有其中任一种状态（如「任意单体处于燃烧状态」） */
+  enemyHasAnyStatuses?: StatusType[];
+  /** 敌方全员存活且每人都带有其中任一种状态（「敌军全体 3 人均处于犹豫状态」） */
+  enemyAllHaveStatuses?: StatusType[];
 }
 
 /** 战法单个效果 */
@@ -1177,6 +1183,12 @@ interface BaseSkill {
    */
   triggerRateDecayPerCast?: number;
   /**
+   * 每次**成功发动**后本战法发动率递增（自擅江表「发动率提升 3%，可叠加，持续至战斗结束」）：
+   * 第 N 次发动时基础率 = 当前基础率 + triggerRateBoostPerCast × (N-1)，在 trigger_boost 与士气之前结算；
+   * 与 triggerRateDecayPerCast 共用 `ctx.skillCastCounters`（整场累计、准备主动按释放计一次）。
+   */
+  triggerRateBoostPerCast?: number;
+  /**
    * 每次**成功发动**后本战法伤害率递增（及锋而试「每次发动后伤害率增加 40.0%」）：
    * 第 N 次发动时输出段实际伤害率 = 输出段 rate + damageRatePerCast × (N-1)，**不封顶、整场累计**；
    * 计数走 `ctx.skillCastCounters`（键 `${casterId}:${skillId}`），在**本次结算完成后** +1，
@@ -1254,7 +1266,7 @@ interface BaseSkill {
    * 下次行动阶段主动和追击战法造成的伤害提升 40%，此效果可额外叠加 1 次」）：
    * `actorPositions` 判定**发动者站位**、`targetPositions` 为受益友军站位；叠层由 `status.maxStacks` 控制。
    */
-  dapingCastBuff?: { actorPositions: Position[]; targetPositions: Position[]; status: CreateStatus };
+  dapingCastBuff?: { actorPositions: Position[]; targetPositions: Position[]; status: CreateStatus; atActorActStart?: boolean };
   /**
    * 「发动**需要准备的主战法**时」钩子（谋定后动「每当发动需要准备的主战法时…进入洞察状态，持续 2 回合」）：
    * **进入准备时**判定（用户 2026-09-19 确认：时点为进入准备，洞察在准备期间即生效以防被打断）；
@@ -3142,4 +3154,3 @@ export interface BattleReport {
   /** 战斗统计：每个武将的普攻/战法次数与伤害 */
   stats: UnitStats[];
 }
-

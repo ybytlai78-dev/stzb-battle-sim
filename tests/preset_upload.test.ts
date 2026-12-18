@@ -2,15 +2,14 @@
 /**
  * 预设识图 · 上传弹窗（jsdom）
  * ---------------------------------------------------------------------------
- * 锁的是用户验收那条链：选图 → 识别 → **确认卡**（三将 + 红度 + 三战法，可改名 / 可切队 / 可点候选修正）
- * → 「存入我的预设」（交给注入的 `save`，等价 main.ts 的 `saveSlotsAsPreset`）。
- * 读图本身用假传输（`createFakeTransport` 的 `onceReply`），不打网络。
+ * 锁的是用户验收那条链：选图 → **本地脚本识图**（测试注入同签名的假识别函数）→ **确认卡**（三将 + 白板 + 战法，可改名 / 可切队 / 可点候选修正）
+ * → 「落入队伍并保存」（交给注入的 `save`，等价 main.ts 的 `saveSlotsAsPreset`；随后由预设面板落入所选队伍）。
+ * 读图本身由注入的 `recognize` 给出原始名字 JSON，不加载模型、不打网络。
  */
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { openPresetUploadDialog, type PresetScanSaveInput, type PresetUploadHandle } from '../web/presetUpload';
 import { openPresetPanel } from '../web/presetPanel';
-import { createFakeTransport } from '../web/advisor/transport';
-import { SAMPLE_TEAM_REPLY } from '../web/presetScanVision';
+import type { TeamScanJson } from '../web/presetScan';
 
 const IMG = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUg==';
 
@@ -22,25 +21,48 @@ afterEach(() => {
   document.body.innerHTML = '';
 });
 
-/** 等假传输的 Promise 链跑完（once() → 解析 → 渲染确认卡） */
+/** 等假识别的 Promise 链跑完（recognize() → 对齐 → 渲染确认卡） */
 const flush = async (): Promise<void> => {
   for (let i = 0; i < 6; i += 1) await new Promise((r) => setTimeout(r, 0));
 };
 
 const texts = (sel: string): string[] => [...document.querySelectorAll(sel)].map((e) => (e.textContent ?? '').trim());
 
-const reply = (json: unknown): string => ['```json', JSON.stringify(json), '```'].join('\n');
+/** 脚本识图吐出的原始名字（白板 / 40 级）；对齐层仍走真实 matchTeamScan。 */
+const SCRIPT_SCAN: TeamScanJson = {
+  side: null,
+  slots: [
+    { position: '大营', heroName: '司马炎', redness: 0, level: 40, faction: null, troopType: null, skillNames: ['谋议宏图', '白刃', '兵无常势'] },
+    { position: '中军', heroName: '乐进', redness: 0, level: 40, faction: null, troopType: null, skillNames: ['奋疾先登', '百战无怯', '击势'] },
+    { position: '前锋', heroName: '于禁', redness: 0, level: 40, faction: null, troopType: null, skillNames: ['当敌制决', '以诱待来', '胜敌益强'] },
+  ],
+  unrecognized: [],
+};
 
-function mount(opts: { replyText?: string; fake?: boolean; save?: (i: PresetScanSaveInput) => { error?: string; presetId?: string } } = {}) {
+function mount(opts: {
+  reply?: TeamScanJson;
+  fail?: string;
+  save?: (i: PresetScanSaveInput) => { error?: string; presetId?: string };
+  recognize?: (image: string, o?: { onProgress?: (stage: 'engine' | 'recognize') => void }) => Promise<TeamScanJson>;
+} = {}) {
   const save = vi.fn(opts.save ?? (() => ({ presetId: 'p_scan_1' })));
   const onSaved = vi.fn();
+  const recognize = vi.fn(
+    opts.recognize ??
+      (async (_image: string, o?: { onProgress?: (stage: 'engine' | 'recognize') => void }) => {
+        o?.onProgress?.('engine');
+        o?.onProgress?.('recognize');
+        if (opts.fail) throw new Error(opts.fail);
+        return opts.reply ?? SCRIPT_SCAN;
+      })
+  );
   handle = openPresetUploadDialog({
     save,
     onSaved,
     images: [IMG],
-    ...(opts.fake ? { fake: true } : { transport: createFakeTransport([], { onceReply: () => opts.replyText ?? SAMPLE_TEAM_REPLY }) }),
+    recognize,
   });
-  return { save, onSaved };
+  return { save, onSaved, recognize };
 }
 
 describe('上传图片 · 识别队伍（确认卡）', () => {
@@ -59,9 +81,10 @@ describe('上传图片 · 识别队伍（确认卡）', () => {
     expect(document.querySelector('.scan-side-btn.on')?.getAttribute('data-side')).toBe('red');
   });
 
-  it('点「存入我的预设」→ 交给 save（三槽 / 等级 40 / 红度 / 装配战法），成功后关窗并回调', async () => {
+  it('点「落入队伍并保存」→ 交给 save（三槽 / 白板 0 红 / 等级 40 / 不加点 / 装配战法），成功后关窗并回调', async () => {
     const { save, onSaved } = mount();
     await flush();
+    expect(document.querySelector('.scan-save')?.textContent).toBe('落入队伍并保存');
     (document.querySelector('.scan-save') as HTMLElement).click();
 
     expect(save).toHaveBeenCalledTimes(1);
@@ -71,7 +94,8 @@ describe('上传图片 · 识别队伍（确认卡）', () => {
     expect(input.slots).toHaveLength(3);
     expect(input.slots.map((s) => s.heroId)).toEqual(['h703', 'h685', 'h796']);
     expect(input.slots.map((s) => s.level)).toEqual([40, 40, 40]);
-    expect(input.slots.map((s) => s.redness)).toEqual([5, 5, 5]);
+    expect(input.slots.map((s) => s.redness)).toEqual([0, 0, 0]);
+    for (const s of input.slots) expect(s.freePoints).toEqual({ attack: 0, defense: 0, strategy: 0, speed: 0 });
     // 主战法不进 extraSkillIds（否则引擎会判定两次），每槽恰好 2 条装配战法
     for (const s of input.slots) expect(s.extraSkillIds).toHaveLength(2);
     expect(onSaved).toHaveBeenCalledWith('p_scan_1');
@@ -106,13 +130,13 @@ describe('上传图片 · 识别队伍（确认卡）', () => {
 
   it('同名多版：列出候选，点一下就能定案并落库', async () => {
     const { save } = mount({
-      replyText: reply({
+      reply: {
         slots: [
           { position: '大营', heroName: '吕布', redness: 5, skillNames: [] },
           { position: '中军', heroName: '司马炎', redness: 5, skillNames: [] },
           { position: '前锋', heroName: '甘宁', redness: 5, skillNames: [] },
         ],
-      }),
+      },
     });
     await flush();
     expect(texts('.scan-tag')).toEqual(['未识别']);
@@ -127,30 +151,44 @@ describe('上传图片 · 识别队伍（确认卡）', () => {
   });
 
   it('一个武将都没认出来 → 不落库，页脚提示', async () => {
-    const { save } = mount({ replyText: reply({ slots: [{ position: '大营', heroName: '查无此将', redness: 5, skillNames: [] }] }) });
+    const { save } = mount({ reply: { slots: [{ position: '大营', heroName: '查无此将', redness: 0, skillNames: [] }] } });
     await flush();
     (document.querySelector('.scan-save') as HTMLElement).click();
     expect(save).not.toHaveBeenCalled();
     expect(document.querySelector('.scan-foot-hint')?.textContent).toContain('一个武将都没认出来');
   });
 
-  it('干跑模式：界面上明确标注「不是真读图」', async () => {
-    mount({ fake: true });
+  it('读图期间依次报「加载本地模型」「识别名字」进度，完成后进确认卡', async () => {
+    let release!: (v: TeamScanJson) => void;
+    const stages: string[] = [];
+    const recognize = vi.fn((_image: string, o?: { onProgress?: (stage: 'engine' | 'recognize') => void }) => {
+      o?.onProgress?.('engine');
+      stages.push(document.querySelector('.scan-status')?.textContent ?? '');
+      return new Promise<TeamScanJson>((resolve) => {
+        release = () => {
+          o?.onProgress?.('recognize');
+          stages.push(document.querySelector('.scan-status')?.textContent ?? '');
+          resolve(SCRIPT_SCAN);
+        };
+      });
+    });
+    mount({ recognize });
     await flush();
-    expect(document.querySelector('.scan-badge')?.textContent).toContain('干跑示例');
+    expect(recognize).toHaveBeenCalledTimes(1);
+    expect(stages[0]).toContain('本地识别模型');
+    release(SCRIPT_SCAN);
+    await flush();
+    expect(stages[1]).toContain('正在识别武将名和战法名');
     expect(document.querySelectorAll('.scan-row')).toHaveLength(3);
   });
 
   it('识别失败不静默：状态栏给出原因，仍停在选图页', async () => {
-    const save = vi.fn(() => ({ presetId: 'x' }));
-    handle = openPresetUploadDialog({
-      save,
-      images: [IMG],
-      transport: createFakeTransport([{ text: '这张图我看不懂' }], { onceReply: () => '这张图我看不懂' }),
-    });
+    const { save } = mount({ fail: '本地识别引擎加载失败：wasm 取不到' });
     await flush();
     expect(document.querySelector('.scan-status')?.textContent).toContain('识别失败');
+    expect(document.querySelector('.scan-status')?.textContent).toContain('wasm 取不到');
     expect(document.querySelector('.scan-status')?.className).toContain('bad');
+    expect(save).not.toHaveBeenCalled();
     expect(document.querySelector('.scan-save')).toBeNull();
   });
 

@@ -77,6 +77,8 @@ const CONFIRMED: Record<string, Record<string, number>> = {
 };
 
 function collectOutputs(skill: Skill): SkillOutput[] {
+  const flatten = (outputs: SkillOutput[]): SkillOutput[] =>
+    outputs.flatMap((o) => (o.kind === 'conditional' ? flatten(o.outputs) : [o]));
   const out = [...skill.output];
   // 一类指挥的准备阶段输出（其疾如风的速度 buff 在这里）
   if (skill.type === 'command' && skill.initialOutput) {
@@ -96,7 +98,7 @@ function collectOutputs(skill: Skill): SkillOutput[] {
     const onHurtOut = firstOnHurt(skill.onHurt)?.output;
     if (onHurtOut) out.push(...onHurtOut);
   }
-  return out;
+  return flatten(out);
 }
 
 function statusList(st: CreateStatus | CreateStatus[]): CreateStatus[] {

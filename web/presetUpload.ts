@@ -1,19 +1,17 @@
 /**
  * 预设识图 · 上传弹窗（「预设」面板头部那个「上传图片」的落点）
  * ---------------------------------------------------------------------------
- * 用户口径（2026-10-21）：
+ * 用户口径（2026-12-19 改版）：
  *   · 入口在「预设」面板右上角（截图标注的位置，× 左边）；
- *   · 上传游戏「阵容详情」截图 → 识别 **三将 / 红度 / 每人三个战法**；
- *   · 兵种 / 宝物 / 加点**由用户自己在配将区加**，**等级一律 40**；
- *   · 识别完**先给确认卡**（三将 + 红度 + 战法一眼能核对、可改预设名、可切红/蓝队），点一下才落进「我的预设」（可删）。
+ *   · 上传「配将台阵容 / 部队阵容」截图 → 用**本地脚本**识别 **大营 / 中军 / 前锋三将 + 每人战法**（画像旁 SP / XP 字标区分版本）；
+ *   · 识别出的武将**默认白板（0 红）不加点**、**等级一律 40**，兵种 / 宝物自己加；
+ *   · 识别完**先给确认卡**（三将 + 白板 + 战法一眼能核对、可改预设名、可切红/蓝队），点一下存入「我的预设」并替换所选队伍。
  *
- * 分工：本文件只做界面与流程；对齐在 `web/presetScan.ts`、读图在 `web/presetScanVision.ts`。
+ * 分工：本文件只做界面与流程；对齐在 `web/presetScan.ts`、本地脚本读图在 `web/presetScanVision.ts`（不调用模型 / 设置）。
  * 存档写入由调用方注入（`deps.save` → main.ts 的 `saveSlotsAsPreset`），便于单测直接喂假数据。
  */
 import './presetUpload.css';
-import { isDryRun, loadSettings, openSettingsPanel } from './settings';
-import { createBrowserTransport, createFakeTransport, type AdvisorTransport } from './advisor/transport';
-import { recognizeTeam, scanImageToDataUrl, SAMPLE_TEAM_REPLY } from './presetScanVision';
+import { recognizeTeam, scanImageToDataUrl, type ScanRecognizeStage } from './presetScanVision';
 import { matchTeamScan, scanSummaryText, toSlotStates, type ScanSlotResult, type TeamScanJson, type TeamScanResult } from './presetScan';
 import { SIDE_LABEL, type TeamSide } from './presetStore';
 import { avatarSrc, rednessStars, TROOP_CHAR } from './heroes';
@@ -33,12 +31,10 @@ export interface PresetUploadDeps {
   /** 落库成功后回调（面板用来刷新列表并选中新条目） */
   onSaved?: (presetId?: string) => void;
   onClose?: () => void;
-  /** 测试注入：传输层（给了就不按设置建真实传输） */
-  transport?: AdvisorTransport;
   /** 测试注入：直接给 data URL（跳过选图与图片压缩） */
   images?: string[];
-  /** 测试注入：干跑（用示例回复跑通「识别 → 对齐 → 确认卡 → 落库」） */
-  fake?: boolean;
+  /** 测试注入：本地识图（缺省走浏览器 PP-OCR）；返回原始名字 JSON，失败抛错 */
+  recognize?: (image: string, opts?: { onProgress?: (stage: ScanRecognizeStage) => void }) => Promise<TeamScanJson>;
 }
 
 export interface PresetUploadHandle {
@@ -107,7 +103,7 @@ function slotRowHtml(s: ScanSlotResult, i: number): string {
 
 /**
  * 打开「上传图片 · 识别队伍」弹窗。
- * 选图后**自动开始识别**（少一次点击）；识别完进确认卡，点「存入我的预设」才落库。
+ * 选图后**自动开始识别**（少一次点击）；识别完进确认卡，点「落入队伍并保存」才落库并配置到所选队伍。
  */
 export function openPresetUploadDialog(deps: PresetUploadDeps): PresetUploadHandle {
   let images: string[] = [...(deps.images ?? [])];
@@ -119,8 +115,6 @@ export function openPresetUploadDialog(deps: PresetUploadDeps): PresetUploadHand
   let destroyed = false;
   /** 用户在确认卡里改过的预设名（重画确认卡时不能把它冲掉） */
   let nameText = '';
-  /** 真模型模式但没配模型 → 页脚给一个「去设置」的入口（别让用户卡在"识别失败"） */
-  let needSettings = false;
 
   const mask = document.createElement('div');
   mask.className = 'modal-mask page-mask';
@@ -129,7 +123,6 @@ export function openPresetUploadDialog(deps: PresetUploadDeps): PresetUploadHand
   modal.innerHTML = `
     <div class="m-head">
       <h3>上传图片 · 识别队伍</h3>
-      <span class="scan-badge"></span>
       <span class="spacer"></span>
       <span class="m-close">×</span>
     </div>
@@ -138,7 +131,6 @@ export function openPresetUploadDialog(deps: PresetUploadDeps): PresetUploadHand
   `;
   const body = modal.querySelector('.scan-body') as HTMLElement;
   const foot = modal.querySelector('.scan-foot') as HTMLElement;
-  const badge = modal.querySelector('.scan-badge') as HTMLElement;
 
   const close = (): void => {
     destroyed = true;
@@ -146,9 +138,6 @@ export function openPresetUploadDialog(deps: PresetUploadDeps): PresetUploadHand
     mask.remove();
     deps.onClose?.();
   };
-
-  /** 干跑：没配模型（或测试强制）时用示例回复跑通链路，界面必须标「不是真读图」 */
-  const isFake = (): boolean => deps.fake === true || (!deps.transport && isDryRun());
 
   function setStatus(text: string, kind: 'ok' | 'bad' | 'busy' = 'ok'): void {
     const node = body.querySelector('.scan-status');
@@ -184,23 +173,21 @@ export function openPresetUploadDialog(deps: PresetUploadDeps): PresetUploadHand
       setStatus('先选一张「阵容详情」截图', 'bad');
       return;
     }
-    const s = loadSettings();
-    const fake = isFake();
-    if (!deps.transport && !fake && (!s.key || !s.baseUrl || !s.model)) {
-      needSettings = true;
-      render();
-      setStatus('真模型模式需要先在 ⚙ 设置里填「接口地址 / 模型 / 密钥」——识图用的是你自己接入的那个模型', 'bad');
-      return;
-    }
-    const transport =
-      deps.transport ?? (fake ? createFakeTransport([], { onceReply: () => SAMPLE_TEAM_REPLY }) : createBrowserTransport(s));
+    const recognize = deps.recognize ?? recognizeTeam;
     scanning = true;
-    setStatus(fake ? '正在识别（干跑示例，不是真读图）…' : '正在读图…', 'busy');
+    setStatus('正在本地识别…', 'busy');
     try {
-      const res = await recognizeTeam({ image, transport });
-      raw = res.raw;
+      raw = await recognize(image, {
+        onProgress: (stage) => {
+          if (destroyed) return;
+          setStatus(
+            stage === 'engine' ? '正在加载本地识别模型（首次约十余 MB）…' : '正在识别武将名和战法名…',
+            'busy'
+          );
+        },
+      });
       overrides = {};
-      result = matchTeamScan(raw, { heroOverrides: overrides });
+      result = matchTeamScan(raw, { heroOverrides: overrides, allowMissingSkills: true });
       render();
     } catch (e) {
       const msg = (e as Error)?.message ?? String(e);
@@ -223,22 +210,18 @@ export function openPresetUploadDialog(deps: PresetUploadDeps): PresetUploadHand
 
   function render(): void {
     if (destroyed) return;
-    badge.textContent = isFake() && result ? '干跑示例（不是真读图）' : '';
-    badge.className = `scan-badge${isFake() && result ? ' on' : ''}`;
     body.innerHTML = result ? reviewHtml(result) : pickHtml();
     foot.innerHTML = result
       ? `<span class="scan-foot-hint"></span><span class="spacer"></span>
          <button type="button" class="btn beige scan-reset">重选图片</button>
          <button type="button" class="btn beige scan-cancel">取消</button>
-         <button type="button" class="btn scan-save">存入我的预设</button>`
-      : `<span class="scan-foot-hint">识别：三将 · 红度 · 每人三个战法｜兵种 / 宝物 / 加点你自己加，等级一律 40</span>
+         <button type="button" class="btn scan-save">落入队伍并保存</button>`
+      : `<span class="scan-foot-hint">本地脚本识别：三将（自动区分 SP / XP）· 每人战法｜默认白板 0 红、等级 40、不加点；兵种 / 宝物你自己加</span>
          <span class="spacer"></span>
-         ${needSettings ? '<button type="button" class="btn beige scan-settings">去设置里填模型</button>' : ''}
          <button type="button" class="btn beige scan-cancel">取消</button>`;
 
     // 顶部关闭 / 取消
     foot.querySelector('.scan-cancel')?.addEventListener('click', close);
-    foot.querySelector('.scan-settings')?.addEventListener('click', () => openSettingsPanel());
     foot.querySelector('.scan-reset')?.addEventListener('click', () => {
       raw = null;
       result = null;
@@ -299,7 +282,7 @@ export function openPresetUploadDialog(deps: PresetUploadDeps): PresetUploadHand
         const id = btn.dataset.id ?? '';
         if (!pos || !id || !raw) return;
         overrides = { ...overrides, [pos]: id };
-        result = matchTeamScan(raw, { heroOverrides: overrides });
+        result = matchTeamScan(raw, { heroOverrides: overrides, allowMissingSkills: true });
         render();
       });
     });
@@ -329,8 +312,8 @@ export function openPresetUploadDialog(deps: PresetUploadDeps): PresetUploadHand
       : '';
     return `
       <div class="scan-drop" role="button" tabindex="0">
-        <div class="scan-drop-title">把「阵容详情」截图拖进来</div>
-        <div class="scan-drop-sub">或点这里选图 / 直接 Ctrl+V 粘贴。一张图 = 一支队伍（大营 / 中军 / 前锋三行）。</div>
+        <div class="scan-drop-title">把阵容截图拖进来</div>
+        <div class="scan-drop-sub">或点这里选图 / 直接 Ctrl+V 粘贴。支持「配将台阵容」「部队阵容」两种截图：一张图 = 一支队伍（大营 / 中军 / 前锋三行）。</div>
         <input type="file" class="scan-file" accept="image/*" hidden />
       </div>
       ${thumb}
@@ -361,7 +344,7 @@ export function openPresetUploadDialog(deps: PresetUploadDeps): PresetUploadHand
           <button type="button" class="btn beige scan-side-btn${side === 'blue' ? ' on' : ''}" data-side="blue">${SIDE_LABEL.blue}</button>
         </div>
       </div>
-      <div class="scan-hint-line">兵种转换 / 兵系特性 / 宝物 / 加点按口径留空，落库后在配将区自己加；等级一律 40。</div>
+      <div class="scan-hint-line">识别出的武将默认白板（0 红）不加点、等级一律 40；兵种转换 / 兵系特性 / 宝物留空，落库后在配将区自己加。确认后会存入「我的预设」，并用这套阵容替换所选队伍。</div>
     `;
   }
 

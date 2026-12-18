@@ -68,6 +68,8 @@
 | `src/data/chenshouFeatures.ts`、`src/data/chenshouCost.ts` | 「陈寿特性」的 17 条名称与效果文案；「出师·持重」逐武将的统率提升后属性 / 成长率增量（157 名武将） | 官方客户端资源表（`tb_cfg_hero` heroid 106001~106017、`tb_cfg_feature_hero_new_cost` skillId 280013、`tb_cfg_hero_new_cost`）的静态解析产物（只读分析，未修改原包、未绕过任何校验） |
 | `docs/逆向对拍/*.md`、`docs/逆向对拍/*.json` | 客户端配置表对拍结论与解码数据（战法 / 武将 / 机制的名称、编码与数值明细） | 官方客户端资源表的静态解析产物（只读分析，未修改原包、未绕过任何校验） |
 | `docs/screenshots/*.png` | 本项目模拟器自身的运行截图（画面中含官方立绘） | 作者自行截取 |
+| `public/ocr/`、`web/ocrRuntime/ort-wasm-simd-threaded.mjs` | 浏览器本地 OCR 的检测 / 识别模型、字典、ORT WASM 运行时与胶水脚本 | 取自已安装的 npm 包 `@gutenye/ocr-browser@1.4.9`、`onnxruntime-web@1.31.1`（MIT）；PP-OCR 模型与字典来自 PaddleOCR（Apache-2.0，不适用该包的 MIT） |
+| `tests/fixtures/preset_ocr_*.json`、`tests/fixtures/preset_mark_pixels.json` | 识图回归夹具（两张用户截图的 OCR 文字、一个 SP 字标小裁片、一个 XP 字形小裁片） | 用户提供的游戏截图派生，仅用于回归测试；游戏画面与标识的权利归权利方 |
 
 上述素材**仅服务于本项目的功能演示**：请勿用于本项目以外的用途，也请勿单独再分发。
 
