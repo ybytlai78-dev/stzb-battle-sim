@@ -73,7 +73,7 @@ import { closePlayback, isPlaybackOpen, openPlayback } from './playback/playback
 import { SITE_VERSION } from './changelog';
 import { maybeAutoOpenAnnouncement, openAnnouncementPanel, syncAnnouncementBadge } from './announcement';
 import { maybeAutoOpenDisclaimer, openDisclaimerPanel } from './disclaimer';
-import { maybeAutoOpenMobileDownload } from './mobileDownload';
+import { maybeAutoOpenMobileDownload, mobileDownloadEntryHtml } from './mobileDownload';
 import { onBootExit, startBootSplash } from './splash';
 
 // 启动加载页：先播水墨动画，同时把武将画像拉进缓存（DOM/样式在 index.html 内联，
@@ -850,6 +850,7 @@ export function initApp(root?: HTMLElement): void {
         </div>
       </div>
     </nav>
+    ${mobileDownloadEntryHtml()}
     <button type="button" class="header-settings" id="header-settings" title="设置（模型 / 额度 / 数据）——API key 只在这里" aria-label="设置">
       <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3.2"/><path d="M12 3.5v2.2M12 18.3v2.2M4.9 7.6l1.9 1.1M17.2 15.3l1.9 1.1M4.9 16.4l1.9-1.1M17.2 8.7l1.9-1.1"/></svg>
     </button>

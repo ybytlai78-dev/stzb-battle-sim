@@ -208,6 +208,53 @@ header.app .pool-search input[type="text"]:focus { outline: none; border-color: 
 .header-settings:focus-visible { outline: 2px solid var(--gold-bright); outline-offset: 2px; }
 .header-settings svg { width: 17px; height: 17px; stroke: currentColor; fill: none; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
 
+/* 顶栏常驻「安卓下载」：自动提示只弹一次，但取消提示后这里仍可随时下载 */
+.mobile-download-entry {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 6px 9px;
+  border: 1px solid var(--gold);
+  border-radius: 6px;
+  background: linear-gradient(180deg, rgba(86, 66, 30, .95), rgba(49, 37, 16, .95));
+  color: var(--gold-bright);
+  font-family: var(--font-kai);
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 1px;
+  line-height: 1;
+  text-decoration: none;
+  white-space: nowrap;
+  transition: background .12s, border-color .12s, color .12s;
+}
+.mobile-download-entry:hover {
+  background: var(--beige-hi);
+  border-color: var(--beige-hi);
+  color: var(--beige-ink);
+}
+.mobile-download-entry:focus-visible { outline: 2px solid var(--gold-bright); outline-offset: 2px; }
+.mobile-download-entry svg {
+  width: 15px;
+  height: 15px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+/* 中等宽度顶栏已经排满：下载入口改浮钮，避免挤出设置按钮或跑到屏幕外 */
+@media (max-width: 1150px) {
+  .mobile-download-entry {
+    position: fixed;
+    right: max(12px, var(--safe-right, 0px));
+    bottom: calc(112px + var(--safe-bottom, 0px));
+    z-index: 60;
+    background: #2f2514;
+    box-shadow: 0 3px 12px rgba(0, 0, 0, .55);
+  }
+}
+
 /* ── 内容区：固定占满剩余高度（不整页滚动）；战报在自身窗口内滚动 ── */
 main {
   flex: 1;
@@ -4025,6 +4072,18 @@ main {
 @media (max-width: 720px), (orientation: landscape) and (pointer: coarse) and (max-height: 620px) {
   .app-nav .nav-link[data-nav="advisor"],
   #header-settings { display: none; }
+
+  /* 手机端顶栏装不下：改成右下角常驻浮钮，避开底栏的「开始模拟」按钮 */
+  .mobile-download-entry {
+    position: fixed;
+    right: max(12px, var(--safe-right, 0px));
+    bottom: calc(94px + var(--safe-bottom, 0px));
+    z-index: 60;
+    padding: 8px 12px;
+    background: #2f2514;
+    box-shadow: 0 3px 12px rgba(0, 0, 0, .55);
+    font-size: 14px;
+  }
 
   .control-bar .bar-seed,
   .control-bar .bar-rounds { display: none; }

@@ -6,6 +6,7 @@ import {
   detectMobileDevice,
   isMobileDownloadDismissed,
   maybeAutoOpenMobileDownload,
+  mobileDownloadEntryHtml,
   openMobileDownloadPrompt,
 } from '../web/mobileDownload';
 
@@ -106,5 +107,32 @@ describe('自动下载提示', () => {
     await flush();
     expect(isMobileDownloadDismissed()).toBe(true);
     expect(document.querySelector('.mobile-download-mask')).toBeNull();
+  });
+});
+
+describe('常驻安卓下载入口', () => {
+  it.each([
+    ['继续使用网页版', '.mobile-download-later'],
+    ['右上角关闭', '.m-close'],
+  ])('%s 关掉自动提示后，下载入口仍然保留', (_label, closeSelector) => {
+    const header = document.createElement('header');
+    header.innerHTML = mobileDownloadEntryHtml();
+    document.body.appendChild(header);
+
+    const entry = (): HTMLAnchorElement | null =>
+      document.querySelector<HTMLAnchorElement>('.mobile-download-entry');
+    expect(entry()?.href).toBe(MOBILE_DOWNLOAD_URL);
+    expect(entry()?.target).toBe('_blank');
+    expect(entry()?.textContent).toContain('安卓下载');
+
+    expect(maybeAutoOpenMobileDownload({ native: false, hints: { userAgent: ANDROID_UA } })).toBe('opened');
+    document.querySelector<HTMLElement>(`.mobile-download-mask ${closeSelector}`)!.click();
+
+    expect(isMobileDownloadDismissed()).toBe(true);
+    expect(document.querySelector('.mobile-download-mask')).toBeNull();
+    expect(entry()?.isConnected).toBe(true);
+    expect(entry()?.href).toBe(MOBILE_DOWNLOAD_URL);
+    expect(maybeAutoOpenMobileDownload({ native: false, hints: { userAgent: ANDROID_UA } })).toBe('skipped');
+    expect(entry()?.isConnected).toBe(true);
   });
 });
