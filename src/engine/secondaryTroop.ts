@@ -104,7 +104,7 @@ export interface SecondaryTroopDef {
   /** 持续性伤害造成加成（丹阳观隙、火矢） */
   dotCaused?: number;
   /** 前 N 回合受到所有伤害降低 */
-  takenRounds?: { rounds: number; rate: number };
+  takenRounds?: { startRound?: number; rounds: number; rate: number };
   /** 控制状态下受到伤害降低，四类不可叠加（铁骑不屈） */
   takenInControl?: number;
 }
@@ -235,8 +235,8 @@ export const SECONDARY_TROOPS: Record<SecondaryTroopType, SecondaryTroopDef> = {
     exclusiveTrait: ['止戈：前 3 回合受伤有 15% 进入规避', '固守：建筑领地防守方受到所有伤害 −15%（无地图不生效）'],
   },
   白衣死士: {
-    code: '172', family: '步兵系', exclusive: true, priorityRounds: 2, taken: 0.15,
-    exclusiveTrait: ['蛰伏：首次受到的伤害大幅降低', '奇袭：前 2 回合优先行动，受到所有伤害 −15%'],
+    code: '172', family: '步兵系', exclusive: true, priorityRounds: 2, takenRounds: { startRound: 1, rounds: 2, rate: 0.15 },
+    exclusiveTrait: ['蛰伏：首次受到的伤害大幅降低', '奇袭：准备阶段与前 2 回合优先于疾行，前 2 回合受到所有伤害 −15%'],
   },
   重骑兵: {
     code: '13', family: '骑兵系', exclusive: false,
@@ -502,8 +502,10 @@ export interface TraitCombatContext {
   targetTroop?: SecondaryTroopType;
   /** 受击者当前是否处于该状态（混乱/暴走/怯战/犹豫） */
   targetHasStatus: (type: 'confusion' | 'rampage' | 'cowardice' | 'hesitation') => boolean;
-  /** 受击者的当前兵力（扰后/挫锐取「兵力最高」用） */
+  /** 受击者的当前兵力 */
   targetTroops: number;
+  /** 挫锐判定时存活敌军的最高当前兵力，同兵力并列生效 */
+  highestEnemyTroops?: number;
   /** 当前回合（1 起） */
   round: number;
   /** 受击者站位（扰后） */
@@ -566,7 +568,7 @@ export function traitCombatModifiers(x: TraitCombatContext): TraitModifiers {
     if (base > 0) caused += base - 0.02 * Math.max(0, x.distance - 1);
   }
   if (at.includes('扰后') && (x.targetPosition === '中军' || x.targetPosition === '大营')) takeBoost += 0.1;
-  if (at.includes('挫锐')) takeBoost += 0.18;
+  if (at.includes('挫锐') && x.targetTroops === x.highestEnemyTroops) takeBoost += 0.18;
   if (at.includes('散射')) takeBoost += 0; // 分兵（首攻溅射）主流程单独处理
 
   // ── 施法者二级兵种（包内特性表的造成侧）──
@@ -589,7 +591,8 @@ export function traitCombatModifiers(x: TraitCombatContext): TraitModifiers {
   if (tfx?.takenBeforeAct && !x.targetHasActed) reduce += tfx.takenBeforeAct;
   if (tfx?.takenPursuit && x.isPursuit) reduce += tfx.takenPursuit;
   if (tfx?.takenNonBurn && !x.isBurning) reduce += tfx.takenNonBurn;
-  if (tfx?.takenRounds && x.round <= tfx.takenRounds.rounds) reduce += tfx.takenRounds.rate;
+  const window = tfx?.takenRounds;
+  if (window && x.round >= (window.startRound ?? 0) && x.round <= window.rounds) reduce += window.rate;
   if (tfx?.takenInControl) {
     const any = x.targetHasStatus('confusion') || x.targetHasStatus('rampage') || x.targetHasStatus('cowardice') || x.targetHasStatus('hesitation');
     if (any) reduce += tfx.takenInControl;

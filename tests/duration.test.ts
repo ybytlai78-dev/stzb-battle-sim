@@ -3,17 +3,17 @@
  *   规则（用户口径 2026-09-20，承接 8032010）：
  *     · 行动前施加的计数器回合（准备阶段 appliedRound=0）→ 回合末递减，「前 N 回合」生效至第 N+1 回合行动前；
  *     · 行动中施加（appliedRound>0）分两组：
- *         第 1 组（DoT：妖术/燃烧/恐慌/妖术诅咒/引燃 + 治愈：急救/休整）→ **携带者行动结束后**递减，
- *              duration N = 目标接下来 N 次行动都生效；
- *         第 2 组（控制：犹豫/怯战/混乱/暴走 + 属性：攻击/防御/谋略/速度 + 增减伤 + 无视防御）→ **下次行动开始时递减**：
+ *         普通持续伤害每次结算递减，急救按携带者行动结束递减。
+ *         控制、围困和黄天余音按目标计时，在指定次数行动后的再下一次行动前解除。
+ *         第 2 组（属性：攻击/防御/谋略/速度 + 增减伤 + 无视防御）→ **下次行动开始时递减**：
  *              duration N 仍生效 N 次行动，但状态在第 N 次生效行动结束后**仍在身**，直到「再下一次行动
  *              开始」（actUnit 入口清理）才移除 —— 即移除时点推迟到下一次行动开始，不会白挂；
  *       例外：priority / counter 仍是行动开始前递减（priority 作用在回合初排序；counter 窗口一开就到点）。
  *   连击是主动战法：获得一回合连击，覆盖当次行动；中途再次获得主动类型连击 → 冲突无法挂上。
  */
 import { describe, it, expect } from 'vitest';
-import { inflictStatus, actUnit, triggerCommandSkills, hasStatus, getStatus, tickStatuses } from '../src/engine/action';
-import { buildPriorityOrder } from '../src/engine/combat';
+import { inflictStatus, actUnit, effectiveStat, triggerCommandSkills, hasStatus, getStatus, tickStatuses } from '../src/engine/action';
+import { buildPriorityOrder, runBattle } from '../src/engine/combat';
 import type { CombatContext } from '../src/engine/action';
 import type { BattleEvent, CreateStatus, Position, Skill, UnitState } from '../src/engine/types';
 import { Rng } from '../src/engine/rng';
@@ -68,6 +68,123 @@ function makeCtx(): CombatContext {
   };
 }
 
+describe('黄天余音', () => {
+  it.each([1, -1])('同向效果只允许更强值替换，冲突不判举贤决机（方向 %i）', sign => {
+    const ctx = makeCtx();
+    const han = makeUnit('han', { position: '大营' });
+    han.general.commandSkillIds = ['juxian_jueji'];
+    const target = makeUnit('target');
+    if (sign < 0) target.side = 'enemy';
+    ctx.myTeam = sign > 0 ? [han, target] : [han];
+    ctx.enemyTeam = sign > 0 ? [] : [target];
+    triggerCommandSkills(ctx, han);
+    ctx.currentRound = 1;
+    actUnit(ctx, target);
+    const apply = (n: number) => inflictStatus(ctx, target, { type: 'strategy_buff', amount: sign*n, duration: 1 }, 'active', 'huangtian_yuyin');
+    const triggers = () => ctx.events.filter(e => e.type === 'skill_trigger' && e.skillId === 'juxian_jueji').length;
+    const start = triggers();
+    apply(30);
+    tickStatuses(ctx, [target]);
+    ctx.currentRound = 2;
+    apply(30);
+    apply(29);
+    expect(triggers() - start).toBe(1);
+    expect(ctx.events.filter(e => e.type === 'status_conflict')).toHaveLength(2);
+    expect(effectiveStat(target, 'strategy')).toBe(100 + sign*30);
+    apply(40);
+    expect(triggers() - start).toBe(2);
+    expect(effectiveStat(target, 'strategy')).toBe(100 + sign*40);
+    actUnit(ctx, target);
+    expect(effectiveStat(target, 'strategy')).toBe(100 + sign*40);
+    ctx.currentRound = 3;
+    actUnit(ctx, target);
+    expect(effectiveStat(target, 'strategy')).toBe(100);
+    apply(150);
+    expect(effectiveStat(target, 'strategy')).toBe(Math.max(0, 100 + sign*150));
+    if (sign < 0) {
+      apply(180);
+      expect(triggers() - start).toBe(3);
+    }
+  });
+
+  it('张宁先手连续施加同值减速，目标第二次行动前解除', () => {
+    const ctx = makeCtx();
+    const unit = makeUnit('target');
+    ctx.myTeam = [unit];
+    ctx.currentRound = 1;
+    for (let i = 0; i < 2; i++) inflictStatus(ctx, unit, { type: 'speed_buff', amount: -30, duration: 1 }, 'active', 'huangtian_yuyin');
+    expect(effectiveStat(unit, 'speed')).toBe(20);
+    actUnit(ctx, unit);
+    tickStatuses(ctx, [unit]);
+    ctx.currentRound = 2;
+    inflictStatus(ctx, unit, { type: 'speed_buff', amount: -30, duration: 1 }, 'active', 'huangtian_yuyin');
+    expect(effectiveStat(unit, 'speed')).toBe(20);
+    expect(getStatus(unit, 'speed_buff')?.remaining).toBe(0);
+    actUnit(ctx, unit);
+    expect(effectiveStat(unit, 'speed')).toBe(50);
+  });
+
+  it('张宁自身计入本次行动，下次出手前解除，队友和敌人独立计时', () => {
+    const {ctx, b} = timingScene();
+    const [zhang] = ctx.myTeam;
+    const [enemy] = ctx.enemyTeam;
+    zhang.general.activeSkillIds = ['huangtian_yuyin'];
+    ctx.currentRound = 1;
+    actUnit(ctx, zhang);
+    expect(effectiveStat(zhang, 'strategy')).toBeGreaterThan(100);
+    expect(getStatus(zhang, 'strategy_buff')?.remaining).toBe(0);
+    expect(getStatus(b, 'strategy_buff')?.remaining).toBe(1);
+    expect(getStatus(enemy, 'strategy_buff')?.remaining).toBe(1);
+    actUnit(ctx, b);
+    actUnit(ctx, enemy);
+    tickStatuses(ctx, [zhang,b,enemy]);
+    ctx.currentRound = 2;
+    zhang.general.activeSkillIds = [];
+    actUnit(ctx, zhang);
+    expect(effectiveStat(zhang, 'strategy')).toBe(100);
+    expect(effectiveStat(b, 'strategy')).toBeGreaterThan(100);
+    expect(effectiveStat(enemy, 'strategy')).toBeLessThan(100);
+  });
+});
+
+describe('状态的实际生效次数', () => {
+  it.each([true, false])('连续八回合施加一回合混乱，施法者先手 %s', first => {
+    const {ctx, b} = timingScene();
+    const blocked: number[] = [];
+    for (let r = 1; r <= 8; r++) {
+      ctx.currentRound = r;
+      const cast = () => inflictStatus(ctx, b, {type:'confusion',duration:1}, 'active', 'luolei');
+      if (first) cast();
+      const n = activeSkillCasts(ctx.events);
+      actUnit(ctx,b);
+      if (activeSkillCasts(ctx.events) === n) blocked.push(r);
+      if (!first) cast();
+      tickStatuses(ctx,[b]);
+    }
+    expect(blocked).toEqual(first ? [1,3,5,7] : [2,4,6,8]);
+  });
+
+  it.each([0, 1])('燃烧仅在结算伤害时扣除次数，施加回合 %i', round => {
+    const {ctx, b} = timingScene();
+    ctx.currentRound = round;
+    inflictStatus(ctx,b,{type:'burning',rate:10,growthRate:0,duration:2,troopRatio:{above:50}},'active','fire');
+    b.troops = 4000;
+    ctx.currentRound = 1;
+    actUnit(ctx,b);
+    tickStatuses(ctx,[b]);
+    expect(dotTicks(ctx.events)).toBe(0);
+    expect(getStatus(b,'burning')?.remaining).toBe(2);
+    b.troops = 10000;
+    for(let r=2;r<=4;r++){
+      ctx.currentRound = r;
+      actUnit(ctx,b);
+      tickStatuses(ctx,[b]);
+      expect(dotTicks(ctx.events)).toBe(Math.min(2,r-1));
+      expect(hasStatus(b,'burning')).toBe(r===2);
+    }
+  });
+});
+
 describe('行动前施加（准备阶段）：计数器回合末递减，「前N回合」生效至第 N+1 回合行动前', () => {
   it('避其锋芒 duration=3：行动前施加 → 第1/2/3回末各减1，第4回行动前消失', () => {
     const ctx = makeCtx();
@@ -96,15 +213,21 @@ describe('行动前施加（准备阶段）：计数器回合末递减，「前N
     tickStatuses(ctx, [...ctx.myTeam, ...ctx.enemyTeam]);
     expect(hasStatus(ally, 'damage_reduce')).toBe(true);
 
-    // 回合 3 结束：1→0，消失（第4回合行动前不再有减伤）
+    // 回合 3 结束计时归零，保留到目标自己的行动前。
     ctx.currentRound = 3;
     actUnit(ctx, ally);
     actUnit(ctx, e1);
     tickStatuses(ctx, [...ctx.myTeam, ...ctx.enemyTeam]);
+    expect(hasStatus(ally, 'damage_reduce')).toBe(true);
+    ctx.currentRound = 4;
+    actUnit(ctx, wg);
+    expect(hasStatus(wg, 'damage_reduce')).toBe(false);
+    expect(hasStatus(ally, 'damage_reduce')).toBe(true);
+    actUnit(ctx, ally);
     expect(hasStatus(ally, 'damage_reduce')).toBe(false);
   });
 
-  it('第4回合行动前已无减伤，验证「前三回合」= 第4回合行动前仍享受、第4回行动后消失', () => {
+  it('第4回合目标即使混乱也会在行动前失去避其', () => {
     const ctx = makeCtx();
     const wg = makeUnit('caster', { position: '中军' });
     wg.general.commandSkillIds = ['biqi_fengmang'];
@@ -122,10 +245,37 @@ describe('行动前施加（准备阶段）：计数器回合末递减，「前N
       actUnit(ctx, e1);
       tickStatuses(ctx, [...ctx.myTeam, ...ctx.enemyTeam]);
     }
-    // 第 4 回合开始行动前：状态已在第 3 回末消失
     ctx.currentRound = 4;
-    actUnit(ctx, ally); // 行动前已无减伤
+    inflictStatus(ctx, ally, { type: 'confusion', duration: 1 }, 'active', 'test_confusion');
+    expect(hasStatus(ally, 'damage_reduce')).toBe(true);
+    actUnit(ctx, ally);
     expect(hasStatus(ally, 'damage_reduce')).toBe(false);
+  });
+
+  it.each(['shenbing_tianjiang', 'biqi_fengmang'])('%s 第4回合只影响先于目标出手的攻击', id => {
+    const fast = makeUnit('fast', {position: '大营', attackRange: 5}).general;
+    const slow = makeUnit('slow', {position: '中军', attackRange: 5}).general;
+    const target = makeUnit('target', {position: '大营', attackRange: 5}).general;
+    fast.speed = 200;
+    target.speed = 100;
+    slow.speed = 50;
+    const shenbing = id === 'shenbing_tianjiang';
+    (shenbing ? fast : target).commandSkillIds = [id];
+    const { events } = runBattle({ myTeam: [fast, slow], enemyTeam: [target], maxRounds: 5, seed: 42, facilities: false });
+    let round = 0;
+    const hits: [number, string, boolean][] = [];
+    for (const e of events) {
+      if (e.type === 'round_start') round = e.round;
+      if (round >= 3 && e.type === 'attack_hit' && e.targetId === 'target') {
+        const mods = shenbing ? e.modifiers?.taken : e.modifiers?.reduce;
+        hits.push([round, e.sourceId, !!mods?.some(m => m.skillId === id)]);
+      }
+    }
+    expect(hits).toEqual([
+      [3, 'fast', true], [3, 'slow', true],
+      [4, 'fast', true], [4, 'slow', false],
+      [5, 'fast', false], [5, 'slow', false],
+    ]);
   });
 });
 
@@ -413,8 +563,7 @@ describe('行动中施加的计数器回合：duration = 目标接下来 N 次�
     }
   });
 
-  it('第 2 组移除时点（关键）：duration 1 生效完本次行动后仍在身；A 在下一次行动开始时移除、B 在 N+2 行动开始时移除', () => {
-    // A 时序：回合 1 挂 → 回合 1 行动生效（未发动主动）→ 行动结束后仍在身 → 回合 2 行动开始（actUnit 入口）才移除
+  it('一回合犹豫覆盖受控者一次行动，保留到其再下一次行动前', () => {
     const runA = () => {
       const { ctx, b } = timingScene();
       applyByTiming(ctx, b, 'A', { type: 'hesitation', duration: 1 });
@@ -423,13 +572,13 @@ describe('行动中施加的计数器回合：duration = 目标接下来 N 次�
       const afterOwnAct = hasStatus(b, 'hesitation'); // 本次行动结束后仍在身
       const castsR1 = activeSkillCasts(ctx.events);
       ctx.currentRound = 2;
-      actUnit(ctx, b); // 下一次行动开始 → 入口清理
+      actUnit(ctx, b);
       const afterNextAct = hasStatus(b, 'hesitation');
       return { afterOwnAct, afterNextAct, castsR1, castsR2: activeSkillCasts(ctx.events) - castsR1 };
     };
     expect(runA()).toEqual({ afterOwnAct: true, afterNextAct: false, castsR1: 0, castsR2: 1 });
 
-    // B 时序：回合 1 行动完再挂 → N+1（回合 2）行动生效 → N+1 行动结束后仍在身 → N+2（回合 3）行动开始才移除
+    // 目标先行动，第二回合受控，第三回合行动前解除。
     const runB = () => {
       const { ctx, b } = timingScene();
       applyByTiming(ctx, b, 'B', { type: 'hesitation', duration: 1 });
@@ -439,11 +588,52 @@ describe('行动中施加的计数器回合：duration = 目标接下来 N 次�
       const afterN1Act = hasStatus(b, 'hesitation');
       const castsN1 = activeSkillCasts(ctx.events) - base;
       ctx.currentRound = 3;
-      actUnit(ctx, b); // N+2 行动开始 → 入口清理
+      actUnit(ctx, b);
       const afterN2Act = hasStatus(b, 'hesitation');
       return { afterN1Act, afterN2Act, castsN1, castsN2: activeSkillCasts(ctx.events) - base - castsN1 };
     };
     expect(runB()).toEqual({ afterN1Act: true, afterN2Act: false, castsN1: 0, castsN2: 1 });
+  });
+
+  it('关羽连续释放和春华补控都冲突，反计的犹豫单独生效，原控制结束后可以重新施加', () => {
+    const { ctx, b } = timingScene();
+    const guan = ctx.enemyTeam[0];
+    const hua = makeUnit('hua', { position: '中军' });
+    hua.side = 'enemy';
+    ctx.enemyTeam.push(hua);
+    const cast = (u: UnitState) => inflictStatus(ctx, b, { type: 'hesitation', duration: u === guan ? 1 : 2 },
+      'active', u === guan ? 'fanyuan_qiou' : 'qiangshi', u.general.id);
+    const active = () => b.statuses.filter(s => s.type === 'hesitation' && s.sourceSkillType === 'active');
+    ctx.currentRound = 1;
+    cast(guan);
+    actUnit(ctx, guan);
+    actUnit(ctx, b);
+    ctx.currentRound = 2;
+    cast(hua);
+    actUnit(ctx, hua);
+    cast(guan);
+    expect(ctx.events.filter(e => e.type === 'status_conflict')).toHaveLength(2);
+    expect(active()).toMatchObject([{ sourceSkillId: 'fanyuan_qiou', remaining: 0 }]);
+    inflictStatus(ctx, b, { type: 'hesitation', duration: 1 }, 'command', 'fanji_zhence', guan.general.id);
+    expect(b.statuses.filter(s => s.type === 'hesitation')).toHaveLength(2);
+    actUnit(ctx, guan);
+    expect(active()).toHaveLength(1);
+    actUnit(ctx, b);
+    expect(active()).toHaveLength(0);
+    expect(getStatus(b, 'hesitation')?.sourceSkillId).toBe('fanji_zhence');
+    cast(hua);
+    ctx.currentRound = 3;
+    cast(hua);
+    actUnit(ctx, hua);
+    actUnit(ctx, b);
+    expect(active()).toMatchObject([{ sourceSkillId: 'qiangshi', remaining: 1 }]);
+    ctx.currentRound = 4;
+    actUnit(ctx, b);
+    ctx.currentRound = 5;
+    cast(hua);
+    expect(active()).toMatchObject([{ sourceSkillId: 'qiangshi', remaining: 0 }]);
+    actUnit(ctx, b);
+    expect(active()).toHaveLength(0);
   });
 });
 

@@ -109,6 +109,29 @@ describe('victim locked 第三人不叠', () => {
 });
 
 describe('before_damage 免疫当次', () => {
+  it('空城在第 3 回合本人行动前仍判定，行动开始后和第 4 回合不判定', () => {
+    const me = dummyUnit('me', '前锋', { commandSkillIds: ['kongcheng'] });
+    const foe = dummyUnit('foe', '前锋', {}, 'enemy');
+    const ctx = makeCtx([me], [foe], 1);
+    const hit = () => {
+      const start = ctx.events.length;
+      applyDamage(ctx, me, 100, foe, 'physical', 'basic');
+      return ctx.events.slice(start).filter(e => e.type === 'skill_trigger' && e.skillId === 'kongcheng');
+    };
+    ctx.currentRound = 2;
+    expect(hit()).toHaveLength(1);
+    ctx.currentRound = 3;
+    ctx.actingUnitId = foe.general.id;
+    expect(hit()).toHaveLength(1);
+    ctx.actingUnitId = me.general.id;
+    expect(hit()).toHaveLength(0);
+    actUnit(ctx, me);
+    expect(hit()).toHaveLength(0);
+    ctx.currentRound = 4;
+    me.hasActedThisRound = false;
+    expect(hit()).toHaveLength(0);
+  });
+
   it('判定成功则本段不扣兵且发 evasion_blocked；失败则照扣', () => {
     const evadeSkill: Skill = {
       id: 'test_kc', name: '空城', type: 'command', phase: 'prep', range: 1, triggerRate: 1,

@@ -7,7 +7,8 @@
  * 全部通过 inflictStatus 单元测试，不依赖战法发动率 RNG。
  */
 import { describe, it, expect } from 'vitest';
-import { inflictStatus, hasStatus, getStatus, effectiveMorale, consumeEvasion } from '../src/engine/action';
+import { actUnit, applyDamage, tickStatuses, inflictStatus, hasStatus, getStatus, effectiveMorale, consumeEvasion } from '../src/engine/action';
+import { SKILL_REGISTRY } from '../src/data/skills';
 import type { CombatContext } from '../src/engine/action';
 import type { CreateStatus, Status, UnitState } from '../src/engine/types';
 import { Rng } from '../src/engine/rng';
@@ -66,6 +67,70 @@ function countConflict(ctx: CombatContext, statusType: string): number {
 }
 
 const cow: CreateStatus = { type: 'cowardice', duration: 3 };
+
+describe('母仪浮梦和九锡黄龙', () => {
+  it('剩余一次时不补充，耗尽后可以重新施加', () => {
+    const ctx = makeCtx();
+    const u = makeUnit('ally');
+    const sun = () => inflictStatus(ctx, u, { type: 'evasion', stacks: 2 }, 'active', 'jiuxi_huanglong');
+    inflictStatus(ctx, u, { type: 'evasion', stacks: 1 }, 'command', 'muyi_fumeng');
+    sun();
+    expect(getStatus(u, 'evasion')).toMatchObject({ stacks: 1, sourceSkillId: 'muyi_fumeng' });
+    expect(consumeEvasion(ctx, u, 'enemy')).toBe(true);
+    sun();
+    expect(consumeEvasion(ctx, u, 'enemy')).toBe(true);
+    sun();
+    expect(u.statuses.filter(s => s.type === 'evasion')).toHaveLength(1);
+    expect(getStatus(u, 'evasion')?.stacks).toBe(1);
+    expect(countConflict(ctx, 'evasion')).toBe(2);
+  });
+  it.each(['muyi_fumeng', 'jiuxi_huanglong'])('%s 只跳过已有铁壁营规避的人', id => {
+    const ctx = makeCtx();
+    const a = makeUnit('a'), b = makeUnit('b');
+    inflictStatus(ctx, a, { type: 'evasion', stacks: 1 }, 'passive', 'facility:tiebi');
+    const sun = id === 'jiuxi_huanglong';
+    for (const u of [a, b]) inflictStatus(ctx, u, { type: 'evasion', stacks: sun ? 2 : 1 }, sun ? 'active' : 'command', id);
+    expect(a.statuses).toHaveLength(1);
+    expect(getStatus(a, 'evasion')?.sourceSkillId).toBe('facility:tiebi');
+    expect(getStatus(b, 'evasion')?.sourceSkillId).toBe(id);
+    expect(countConflict(ctx, 'evasion')).toBe(1);
+  });
+});
+
+it('凤仪亭重复增伤冲突，跨回合保留追加层。八轮双主动只触发八次藤甲突击和七次延迟猛攻', () => {
+  const ctx = makeCtx();
+  const u = makeUnit('wutu'), enemy = makeUnit('target');
+  enemy.side = 'enemy';
+  enemy.troops = enemy.general.maxTroops = 1000000;
+  ctx.myTeam = [u];
+  ctx.enemyTeam = [enemy];
+  u.general.activeSkillIds = ['fengyiting', 'shanji'];
+  u.general.passiveSkillIds = ['tengjia_tuji'];
+  for (const id of [...u.general.activeSkillIds, ...u.general.passiveSkillIds]) {
+    ctx.skills.set(id, { ...SKILL_REGISTRY[id], triggerRate: 1 });
+  }
+  const boost = () => u.statuses.find(s => s.sourceSkillId === 'fengyiting' && s.type === 'damage_boost');
+  for (let round = 1; round <= 8; round++) {
+    ctx.currentRound = round;
+    u.hasActedThisRound = false;
+    const start = ctx.events.length;
+    actUnit(ctx, u);
+    const events = ctx.events.slice(start);
+    for (const id of ['fengyiting', 'shanji', 'tengjia_tuji']) {
+      expect(events.filter(e => e.type === 'skill_cast' && e.skillId === id)).toHaveLength(1);
+    }
+    expect(events.filter(e => e.type === 'damage' && e.skillId === 'fengyiting')).toHaveLength(round === 1 ? 0 : 1);
+    if (round === 1) {
+      for (let i = 0; i < 4; i++) applyDamage(ctx, u, 5, enemy, 'physical', 'skill');
+      expect(boost()).toMatchObject({ stacks: 4, remaining: 1 });
+    }
+    if (round === 2) expect(boost()).toMatchObject({ stacks: 4, remaining: 0, appliedRound: 1 });
+    if (round === 3) expect(boost()).toMatchObject({ stacks: 1, remaining: 1, appliedRound: 3 });
+    tickStatuses(ctx, [u, enemy]);
+  }
+  expect(countConflict(ctx, 'damage_boost')).toBe(4);
+  expect(ctx.pendingStrikes).toHaveLength(1);
+});
 const reduce30: CreateStatus = { type: 'damage_reduce', rate: 0.3, duration: 3 };
 const reduce28: CreateStatus = { type: 'damage_reduce', rate: 0.28, duration: 3 };
 const confuse: CreateStatus = { type: 'confusion', duration: 2 };

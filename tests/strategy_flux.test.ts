@@ -293,10 +293,10 @@ describe('敛微穷极 · 详情战报（runBattle 真事件流）', () => {
     await initHeroDB();
   });
 
-  /** 刘徽（一类指挥）+ 迷阵 / 楚歌四起 的友军，打不还手木桩 8 回合 */
+  /** 烽火覆周必发，确保最后一档也有策略直伤可核对。 */
   function run(seed: number) {
     const liuhui = level40(HERO_REGISTRY['h814'], {}, 9000);
-    const caster = withSkills(gen('caster', '中军'), { activeSkillIds: ['mizhen', 'chuge_siqi'] });
+    const caster = withSkills(gen('caster', '中军'), { activeSkillIds: ['fenghuo_fuzhou', 'chuge_siqi'] });
     return runBattle({
       myTeam: [liuhui, caster, gen('pacer', '前锋')],
       enemyTeam: [gen('e1', '前锋'), gen('e2', '中军'), gen('e3', '大营')],

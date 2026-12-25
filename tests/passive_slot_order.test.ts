@@ -4,7 +4,7 @@
  *
  * 用户场景：孙策【主·霸王渡江】（槽 1·被动·`roundStartRepeat` 三连击）+【击势】（槽 2·被动·`round_start` 挂增伤）
  *   → 主战法先判定、击势后判定，且击势增伤「持续到下回合孙策行动前」——
- *   所以孙策主战法吃不到击势的增伤（击势只惠及同一行动内其后的普攻 / 主动 / 追击）。
+ *   孙策行动时的主战法吃不到击势，凤仪亭行动前的猛攻仍受上一轮击势影响。
  *   修复前引擎按「全部 round_start 段 → 全部 roundStartRepeat 段」两趟跑，击势抢在主战法之前生效。
  *
  * 附：击势的「无视防御 60%」与「增伤 50%」同寿（同属「下次行动前递减」第 2 组，`NEXT_ACT_TICK_TYPES`）——
@@ -174,6 +174,43 @@ describe('被动判定顺序：同优先级看战法槽位顺序（孙策主战�
 });
 
 describe('击势的无视防御与增伤同寿（第 2 组：下次行动前递减）', () => {
+  it('凤仪亭行动前猛攻使用上一回合的击势，两项效果在本次行动时独立重判', () => {
+    const run = (boost: boolean, pierce: boolean) => {
+      const me = makeUnit({ ...dummy('wutu', '前锋'), activeSkillIds: ['fengyiting'], passiveSkillIds: ['jishi'] });
+      const foe = makeUnit({ ...dummy('target', '前锋'), defense: 200 }, 'enemy');
+      const ctx = makeCtx([me], [foe]);
+      forceSkill(ctx, 'fengyiting', s => { if (s.type === 'active') s.triggerRate = 1; });
+      forceSkill(ctx, 'jishi', s => {
+        if (s.type !== 'passive') return;
+        for (const o of s.output) if (o.kind === 'inflict_status') o.chance = 1;
+      });
+      actUnit(ctx, me);
+      const first = me.statuses.filter(s => s.sourceSkillId === 'jishi');
+      expect(first).toHaveLength(2);
+      me.statuses = me.statuses.filter(s => s.sourceSkillId !== 'jishi' ||
+        (s.type === 'damage_boost' ? boost : pierce));
+      let second = 0;
+      for (const round of [2, 3]) {
+        ctx.currentRound = round;
+        me.hasActedThisRound = false;
+        ctx.events = [];
+        actUnit(ctx, me);
+        const effects = me.statuses.filter(s => s.sourceSkillId === 'jishi');
+        expect(effects.map(s => s.appliedRound)).toEqual([round, round]);
+        expect(ctx.events.some(e => e.type === 'status_conflict' && e.sourceSkillType === 'passive')).toBe(false);
+        const hits = damages(ctx, 'fengyiting');
+        expect(hits).toHaveLength(1);
+        expect(boostedByJishi(hits[0])).toBe(round === 2 ? boost : true);
+        if (round === 2) second = hits[0].damage;
+      }
+      return second;
+    };
+    const plain = run(false, false);
+    expect(run(true, false)).toBeGreaterThan(plain);
+    expect(run(false, true)).toBeGreaterThan(plain);
+    expect(run(true, true)).toBeGreaterThan(plain);
+  });
+
   it('第 1 回合行动中挂上的 ignore_def duration 1 只覆盖本次行动：第 2 回合的残留不影响主战法伤害', () => {
     /** 第 1 回合行动后（击势已挂增伤 + 无视防御），第 2 回合霸王渡江的伤害合计。
      *  stripLeftover = 手动剥掉第 1 回合残留的 ignore_def，作为「残留不生效」的基准；

@@ -300,7 +300,9 @@ const OVERRIDES: Record<string, Mechanic> = {
   '1126:2': attr('attack_buff', true),
   // 英才：镂影二阶为「攻击、谋略属性提高 1.0」（点数，与铭鸿/神锋同型）
   '1132:2': (v) => [...attr('attack_buff')(v), ...attr('strategy_buff')(v)],
-  // 不移：奋髯二阶为「受所有伤害降低 1.0%」（不限攻击伤害）
+  // 别鸣、星汉、奋髯的二阶「不移」降低所有伤害。
+  '1027:2': reduce({}),
+  '1111:2': reduce({}),
   '1135:2': reduce({}),
 };
 

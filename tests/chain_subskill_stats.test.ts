@@ -14,9 +14,9 @@
  *     `subSkill: '诛杀'`，详情战报在其旁边标〈诛杀〉。
  */
 import { describe, it, expect } from 'vitest';
-import { triggerActiveSkill, type CombatContext, type LockedCommand } from '../src/engine/action';
+import { actUnit, applyDamage, inflictStatus, triggerActiveSkill, triggerCommandSkills, type CombatContext } from '../src/engine/action';
 import { computeDetailedStats } from '../src/engine/stats';
-import type { BattleEvent, CommandSkill, General, Position, Skill, UnitState } from '../src/engine/types';
+import type { BattleEvent, General, Position, Skill, UnitState } from '../src/engine/types';
 import { SKILL_REGISTRY } from '../src/data/skills';
 import { Rng } from '../src/engine/rng';
 import { reportToText } from '../src/engine/report';
@@ -205,6 +205,148 @@ describe('河内世泽（典藏）· 子战法归属父战法', () => {
 });
 
 describe('其徐如林（司马懿·晋 h807）· 诛杀标注', () => {
+  it('强势降低物理伤害，洞察免疫犹豫后驱虎吞狼与诛杀伤害不变', () => {
+    const run = (insight: boolean, reduce: boolean) => {
+      const xun = unit(general('h24', '大营', { activeSkillIds: ['quhu_tunlang'] }), 'my');
+      const sima = unit(general('h807', '中军', { commandSkillIds: ['qixu_rulin'] }), 'my');
+      const zhang = unit(general('h29', '中军'), 'enemy');
+      const ctx = makeCtx([xun, sima], [zhang, unit(general('front', '前锋'), 'enemy')]);
+      ctx.skills.set('quhu_tunlang', sure('quhu_tunlang'));
+      triggerCommandSkills(ctx, sima);
+      if (insight) inflictStatus(ctx, xun, { type: 'insight', duration: 1 }, 'passive', 'facility:junji');
+      triggerActiveSkill(ctx, zhang, sure('qiangshi'), ctx.myTeam, ctx.enemyTeam, [...ctx.enemyTeam, ...ctx.myTeam]);
+      expect(xun.statuses.some(s => s.type === 'hesitation')).toBe(!insight);
+      if (!reduce) xun.statuses = xun.statuses.filter(s => s.sourceSkillId !== 'qiangshi');
+      actUnit(ctx, xun);
+      return {
+        strategy: damages(ctx).map(e => [e.skillId, e.damage]),
+        basic: ctx.events.flatMap(e => e.type === 'attack_hit' && e.sourceId === 'h24' ? [e.damage] : []),
+      };
+    };
+    const normal = run(true, false);
+    const affected = run(true, true);
+    expect(normal.strategy.map(([id]) => id)).toEqual(['quhu_tunlang', 'qixu_rulin', 'quhu_tunlang', 'qixu_rulin']);
+    expect(affected.strategy).toEqual(normal.strategy);
+    expect(affected.basic[0]).toBeLessThan(normal.basic[0]);
+    expect(run(false, true).strategy).toHaveLength(0);
+  });
+
+  it.each([true, false])('驱虎吞狼连续命中不续期，围困覆盖目标两次行动（荀彧先手 %s）', first => {
+    const xun = unit(general('h24', '大营'), 'my');
+    const foe = unit(general('front', '前锋'), 'enemy');
+    const ctx = makeCtx([xun], [foe]);
+    const siege = () => foe.statuses.find(s => s.type === 'siege');
+    if (!first) actUnit(ctx, foe);
+    cast(ctx, xun, sure('quhu_tunlang'));
+    expect(siege()?.remaining).toBe(2);
+    if (!first) ctx.currentRound++;
+    actUnit(ctx, foe);
+    if (first) ctx.currentRound++;
+    expect(siege()?.remaining).toBe(1);
+    cast(ctx, xun, sure('quhu_tunlang'));
+    expect(damages(ctx).filter(e => e.skillId === 'quhu_tunlang')).toHaveLength(2);
+    expect(ctx.events.filter(e => e.type === 'status_conflict' && e.statusType === 'siege')).toHaveLength(1);
+    expect(siege()?.remaining).toBe(1);
+    if (!first) ctx.currentRound++;
+    actUnit(ctx, foe);
+    expect(siege()?.remaining).toBe(0);
+    if (first) ctx.currentRound++;
+    cast(ctx, xun, sure('quhu_tunlang'));
+    expect(siege()?.remaining).toBe(0);
+    expect(ctx.events.filter(e => e.type === 'status_conflict' && e.statusType === 'siege')).toHaveLength(2);
+    if (!first) ctx.currentRound++;
+    actUnit(ctx, foe);
+    expect(siege()).toBeUndefined();
+    if (first) ctx.currentRound++;
+    cast(ctx, xun, sure('quhu_tunlang'));
+    expect(siege()?.remaining).toBe(2);
+  });
+
+  it('驱虎吞狼直伤被规避时仍判定围困，不触发诛杀', () => {
+    const sima = unit(general('h807', '中军', { commandSkillIds: ['qixu_rulin'] }), 'my');
+    const xun = unit(general('h24', '大营'), 'my');
+    const foes = [unit(general('e1', '前锋'), 'enemy'), unit(general('e2', '中军'), 'enemy')];
+    const ctx = makeCtx([xun, sima], foes);
+    triggerCommandSkills(ctx, sima);
+    for (const t of foes) inflictStatus(ctx, t, { type: 'evasion', stacks: 1 }, 'command', 'test_evasion');
+    cast(ctx, xun, sure('quhu_tunlang'));
+    expect(damages(ctx)).toHaveLength(0);
+    for (const t of foes) expect(t.statuses.find(s => s.type === 'siege')).toMatchObject({ remaining: 2, sourceSkillId: 'quhu_tunlang' });
+  });
+
+  it('中军存活时诛杀沿原站位溅射，中军阵亡后前锋和大营互相溅射', () => {
+    const sima = unit(general('h807', '中军', { commandSkillIds: ['qixu_rulin'] }), 'my');
+    const xun = unit(general('h24', '大营'), 'my');
+    const front = unit(general('front', '前锋'), 'enemy');
+    const middle = unit(general('middle', '中军'), 'enemy');
+    const back = unit(general('back', '大营'), 'enemy');
+    const ctx = makeCtx([xun, sima], [back, middle, front]);
+    triggerCommandSkills(ctx, sima);
+    const splash = (target: UnitState) => {
+      const start = damages(ctx).length;
+      triggerActiveSkill(ctx, xun, sure('quefu', { range: 5 }), [target], ctx.myTeam, [...ctx.myTeam, ...ctx.enemyTeam]);
+      const hits = damages(ctx).slice(start);
+      expect(hits[0]).toMatchObject({ skillId: 'quefu', targetId: target.general.id });
+      return hits.filter(e => e.subSkill === '诛杀').map(e => e.targetId).sort();
+    };
+    expect(splash(middle)).toEqual(['back', 'front']);
+    expect(splash(front)).toEqual(['middle']);
+    expect(splash(back)).toEqual(['middle']);
+    applyDamage(ctx, middle, middle.troops, xun, 'physical', 'basic');
+    expect(middle.alive).toBe(false);
+    expect(splash(front)).toEqual(['back']);
+    expect(splash(back)).toEqual(['front']);
+    applyDamage(ctx, front, front.troops, xun, 'physical', 'basic');
+    expect(splash(back)).toEqual([]);
+  });
+
+  it('反计之策降低驱虎吞狼的主动伤害，诛杀按指挥伤害独立结算', () => {
+    const run = (counter: boolean) => {
+      const xun = unit(general('h24', '大营', { strategy: 300 }), 'my');
+      const sima = unit(general('h807', '中军', { strategy: 200, commandSkillIds: ['qixu_rulin'] }), 'my');
+      const enemy = unit(general('e1', '前锋', { commandSkillIds: ['fanji_zhence'] }), 'enemy');
+      const ctx = makeCtx([xun, sima], [enemy, unit(general('e2', '中军'), 'enemy')]);
+      triggerCommandSkills(ctx, sima);
+      triggerCommandSkills(ctx, enemy);
+      ctx.currentRound = 2;
+      for (const u of ctx.myTeam) {
+        u.statuses = u.statuses.filter(s => s.sourceSkillId !== 'fanji_zhence' || (counter && s.type !== 'hesitation'));
+      }
+      cast(ctx, xun, sure('quhu_tunlang'));
+      const hits = damages(ctx);
+      return {
+        direct: hits.filter(d => d.skillId === 'quhu_tunlang').map(d => d.damage),
+        splash: hits.filter(d => d.subSkill === '诛杀').map(d => d.damage),
+      };
+    };
+    const normal = run(false);
+    const reduced = run(true);
+    expect(reduced.direct[0]).toBeLessThan(normal.direct[0]!);
+    expect(normal.splash).toHaveLength(2);
+    expect(reduced.splash).toEqual(normal.splash);
+  });
+
+  it('驱虎吞狼引发的诛杀按魏荀彧当前兵力结算，杀伤计入司马懿', () => {
+    const splash = (xunTroops: number, simaTroops: number) => {
+      const xun = unit(general('h24', '大营', { strategy: 300 }), 'my');
+      const sima = unit(general('h807', '中军', { strategy: 200 }), 'my');
+      xun.troops = xunTroops;
+      sima.troops = simaTroops;
+      const foes = [unit(general('e1', '前锋'), 'enemy'), unit(general('e2', '中军'), 'enemy')];
+      const ctx = makeCtx([xun, sima], foes);
+      sima.general.commandSkillIds = ['qixu_rulin'];
+      triggerCommandSkills(ctx, sima);
+      cast(ctx, xun, sure('quhu_tunlang'));
+      const hits = damages(ctx).filter(e => e.subSkill === '诛杀');
+      expect(hits).toHaveLength(2);
+      for (const hit of hits) expect(hit).toMatchObject({ sourceId: 'h24', creditToId: 'h807' });
+      return hits.reduce((sum, hit) => sum + hit.damage, 0);
+    };
+    const full = splash(9000, 9000);
+    expect(splash(9000, 1000)).toBe(full);
+    expect(splash(1000, 9000)).toBeLessThan(full);
+  });
+
   it('相邻跳伤那笔伤害带 subSkill「诛杀」，统计仍计入【其徐如林】', () => {
     const sima = unit(general('simayi', '大营', { strategy: 150 }), 'my');
     const ally = unit(general('a1', '中军', { strategy: 120 }), 'my');
@@ -214,13 +356,8 @@ describe('其徐如林（司马懿·晋 h807）· 诛杀标注', () => {
       unit(general('e3', '大营'), 'enemy'),
     ];
     const ctx = makeCtx([sima, ally], foes, 5);
-    // 一类指挥光环按准备阶段锁定；单元级直接塞进 lockedCommands
-    ctx.lockedCommands.push({
-      skill: SKILL_REGISTRY.qixu_rulin as CommandSkill,
-      casterId: 'simayi',
-      targets: [],
-      currentRate: 1,
-    } satisfies LockedCommand);
+    sima.general.commandSkillIds = ['qixu_rulin'];
+    triggerCommandSkills(ctx, sima);
 
     // 友军打策略伤害 → 目标相邻敌军额外吃一次跳伤
     cast(ctx, ally, sure('luolei'));
@@ -243,12 +380,8 @@ describe('其徐如林（司马懿·晋 h807）· 诛杀标注', () => {
     const ally = unit(general('a1', '中军', { strategy: 120 }), 'my');
     const foes = [unit(general('e1', '前锋'), 'enemy'), unit(general('e2', '中军'), 'enemy')];
     const ctx = makeCtx([sima, ally], foes, 6);
-    ctx.lockedCommands.push({
-      skill: SKILL_REGISTRY.qixu_rulin as CommandSkill,
-      casterId: 'simayi',
-      targets: [],
-      currentRate: 1,
-    } satisfies LockedCommand);
+    sima.general.commandSkillIds = ['qixu_rulin'];
+    triggerCommandSkills(ctx, sima);
     cast(ctx, ally, sure('luolei'));
 
     const text = reportToText({

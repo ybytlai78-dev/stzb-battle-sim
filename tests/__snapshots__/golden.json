@@ -10439,7 +10439,7 @@
         5450,
         7557
       ],
-      "eventCount": 283,
+      "eventCount": 286,
       "events": [
         {
           "type": "battle_start",
@@ -11151,10 +11151,11 @@
           "detail": "规避 +2 层"
         },
         {
-          "type": "status_inflicted",
+          "type": "status_conflict",
           "unitId": "sunquan",
           "statusType": "evasion",
-          "detail": "规避 +2 层"
+          "sourceSkillType": "active",
+          "detail": "规避冲突（已有铁壁营施加的规避 1 层），先施加者生效，未生效"
         },
         {
           "type": "unit_act_start",
@@ -11443,6 +11444,13 @@
           "statusType": "evasion",
           "sourceSkillType": "active",
           "detail": "规避冲突（已有主动战法施加的规避 2 层），先施加者生效，未生效"
+        },
+        {
+          "type": "status_conflict",
+          "unitId": "sunquan",
+          "statusType": "evasion",
+          "sourceSkillType": "active",
+          "detail": "规避冲突（已有铁壁营施加的规避 1 层），先施加者生效，未生效"
         },
         {
           "type": "unit_act_start",
@@ -11990,6 +11998,13 @@
           "detail": "规避冲突（已有主动战法施加的规避 1 层），先施加者生效，未生效"
         },
         {
+          "type": "status_conflict",
+          "unitId": "sunquan",
+          "statusType": "evasion",
+          "sourceSkillType": "active",
+          "detail": "规避冲突（已有铁壁营施加的规避 1 层），先施加者生效，未生效"
+        },
+        {
           "type": "unit_act_start",
           "unitId": "sunquan",
           "name": "孙权",
@@ -12436,6 +12451,13 @@
           "statusType": "evasion",
           "sourceSkillType": "active",
           "detail": "规避冲突（已有主动战法施加的规避 1 层），先施加者生效，未生效"
+        },
+        {
+          "type": "status_conflict",
+          "unitId": "sunquan",
+          "statusType": "evasion",
+          "sourceSkillType": "active",
+          "detail": "规避冲突（已有铁壁营施加的规避 1 层），先施加者生效，未生效"
         },
         {
           "type": "unit_act_start",
@@ -13264,7 +13286,7 @@
         3876,
         4420
       ],
-      "eventCount": 430,
+      "eventCount": 433,
       "events": [
         {
           "type": "battle_start",
@@ -14458,10 +14480,11 @@
           "detail": "规避 +2 层"
         },
         {
-          "type": "status_inflicted",
+          "type": "status_conflict",
           "unitId": "zhouyu",
           "statusType": "evasion",
-          "detail": "规避 +2 层"
+          "sourceSkillType": "active",
+          "detail": "规避冲突（已有铁壁营施加的规避 1 层），先施加者生效，未生效"
         },
         {
           "type": "status_inflicted",
@@ -15139,6 +15162,13 @@
           "statusType": "evasion",
           "sourceSkillType": "active",
           "detail": "规避冲突（已有主动战法施加的规避 2 层），先施加者生效，未生效"
+        },
+        {
+          "type": "status_conflict",
+          "unitId": "zhouyu",
+          "statusType": "evasion",
+          "sourceSkillType": "active",
+          "detail": "规避冲突（已有铁壁营施加的规避 1 层），先施加者生效，未生效"
         },
         {
           "type": "status_conflict",
@@ -16427,6 +16457,13 @@
         },
         {
           "type": "status_conflict",
+          "unitId": "zhouyu",
+          "statusType": "evasion",
+          "sourceSkillType": "active",
+          "detail": "规避冲突（已有铁壁营施加的规避 1 层），先施加者生效，未生效"
+        },
+        {
+          "type": "status_conflict",
           "unitId": "sunquan",
           "statusType": "evasion",
           "sourceSkillType": "active",
@@ -17130,6 +17167,13 @@
         },
         {
           "type": "status_conflict",
+          "unitId": "zhouyu",
+          "statusType": "evasion",
+          "sourceSkillType": "active",
+          "detail": "规避冲突（已有铁壁营施加的规避 1 层），先施加者生效，未生效"
+        },
+        {
+          "type": "status_conflict",
           "unitId": "sunquan",
           "statusType": "evasion",
           "sourceSkillType": "active",
@@ -17748,10 +17792,11 @@
           "skillName": "九锡黄龙"
         },
         {
-          "type": "status_inflicted",
+          "type": "status_conflict",
           "unitId": "taishici",
           "statusType": "evasion",
-          "detail": "规避 +2 层"
+          "sourceSkillType": "active",
+          "detail": "规避冲突（已有铁壁营施加的规避 1 层），先施加者生效，未生效"
         },
         {
           "type": "status_inflicted",
@@ -18059,11 +18104,10 @@
           "skillName": "九锡黄龙"
         },
         {
-          "type": "status_conflict",
+          "type": "status_inflicted",
           "unitId": "taishici",
           "statusType": "evasion",
-          "sourceSkillType": "active",
-          "detail": "规避冲突（已有主动战法施加的规避 2 层），先施加者生效，未生效"
+          "detail": "规避 +2 层"
         },
         {
           "type": "status_conflict",
@@ -23113,7 +23157,7 @@
         5219,
         8527
       ],
-      "eventCount": 285,
+      "eventCount": 286,
       "events": [
         {
           "type": "battle_start",
@@ -23843,10 +23887,11 @@
           "detail": "规避 +2 层"
         },
         {
-          "type": "status_inflicted",
+          "type": "status_conflict",
           "unitId": "sunquan",
           "statusType": "evasion",
-          "detail": "规避 +2 层"
+          "sourceSkillType": "active",
+          "detail": "规避冲突（已有铁壁营施加的规避 1 层），先施加者生效，未生效"
         },
         {
           "type": "unit_act_start",
@@ -24731,6 +24776,13 @@
           "statusType": "evasion",
           "sourceSkillType": "active",
           "detail": "规避冲突（已有主动战法施加的规避 1 层），先施加者生效，未生效"
+        },
+        {
+          "type": "status_conflict",
+          "unitId": "sunquan",
+          "statusType": "evasion",
+          "sourceSkillType": "active",
+          "detail": "规避冲突（已有铁壁营施加的规避 1 层），先施加者生效，未生效"
         },
         {
           "type": "unit_act_start",

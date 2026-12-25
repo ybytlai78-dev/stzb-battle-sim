@@ -6,10 +6,11 @@
  * 与闪击的 `CreateStatus.attackOnly` 同一口径，只是换到「已存在的 damage_boost 状态」上。
  */
 import { describe, it, expect } from 'vitest';
-import { actUnit, type CombatContext } from '../src/engine/action';
+import { actUnit, inflictStatus, type CombatContext } from '../src/engine/action';
 import type { General, Position, Skill, Status, UnitState } from '../src/engine/types';
 import { Rng } from '../src/engine/rng';
 import { HUGE_MODIFIER_RATE } from '../src/engine/formulas';
+import { SKILL_REGISTRY } from '../src/data/skills';
 
 function makeUnit(id: string, position: Position, side: 'my' | 'enemy', extra: Partial<General> = {}): UnitState {
   const g: General = {
@@ -72,6 +73,50 @@ function run(skill: Skill, withDebuff: boolean): Run {
 }
 
 describe('attackOnly：只降攻击伤害，不吃策略伤害', () => {
+  it('闪击覆盖第一次物理群攻全部目标，第二次群攻恢复', () => {
+    const group: Skill = {
+      id: 'group', name: '两次群攻', type: 'active', triggerRate: 1, prepare: false, range: 5,
+      targetMode: 'all', targetSide: 'enemy', tags: ['damage'],
+      output: [{ kind: 'physical_damage', rate: 100 }, { kind: 'physical_damage', rate: 100 }],
+    };
+    const attacker = makeUnit('a', '前锋', 'my', { activeSkillIds: [group.id] });
+    const pos: Position[] = ['前锋', '中军', '大营'];
+    const ctx: CombatContext = {
+      rng: new Rng(7), myTeam: [attacker], enemyTeam: pos.map(p => makeUnit(p, p, 'enemy')), events: [],
+      skills: new Map([[group.id, group]]), lockedCommands: [], stackBuffs: [], currentRound: 1,
+    };
+    const debuff = SKILL_REGISTRY.shanji.output[1];
+    if (debuff.kind !== 'inflict_status' || Array.isArray(debuff.status)) throw Error('闪击降伤配置异常');
+    inflictStatus(ctx, attacker, debuff.status, 'active', 'shanji', '前锋');
+    actUnit(ctx, attacker);
+    const reduced = ctx.events.flatMap(e => e.type === 'damage' && e.skillId === group.id
+      ? [e.modifiers?.caused.some(s => s.skillId === 'shanji')] : []);
+    expect(reduced).toEqual([true, true, true, false, false, false]);
+  });
+  it.each([
+    ['shanji', false, [false, true, false]],
+    ['tengjia_tuji', false, [true, false, false]],
+    ['tengjia_tuji', true, [true, false, false]],
+  ] as const)('%s 只降低一次，物理优先 %s', (id, physicalFirst, expected) => {
+    const active = physicalFirst ? [physicalSkill(), strategySkill()] : [strategySkill(), physicalSkill()];
+    const attacker = makeUnit('attacker', '前锋', 'my', { activeSkillIds: active.map(s => s.id) });
+    const target = makeUnit('target', '前锋', 'enemy', id === 'shanji'
+      ? { activeSkillIds: [id] }
+      : { passiveSkillIds: [id], activeSkillIds: [physicalSkill().id] });
+    const ctx: CombatContext = {
+      rng: new Rng(7), myTeam: [attacker], enemyTeam: [target], events: [],
+      skills: new Map(active.map(s => [s.id, s])), lockedCommands: [], stackBuffs: [], currentRound: 1,
+    };
+    ctx.skills.set(id, { ...SKILL_REGISTRY[id], triggerRate: 1 });
+    actUnit(ctx, target);
+    expect(attacker.statuses.filter(s => s.sourceSkillId === id)).toHaveLength(1);
+    ctx.events.length = 0;
+    actUnit(ctx, attacker);
+    const hits = ctx.events.flatMap(e => (e.type === 'damage' || e.type === 'attack_hit') && e.sourceId === 'attacker'
+      ? [e.modifiers?.caused.some(s => s.skillId === id)] : []);
+    expect(hits).toEqual(expected);
+    expect(attacker.statuses.some(s => s.sourceSkillId === id)).toBe(false);
+  });
   it('物理主动：debuff 生效，且兵力基础段不乘乘区', () => {
     const plain = run(physicalSkill(), false);
     const debuffed = run(physicalSkill(), true);

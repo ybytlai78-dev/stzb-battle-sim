@@ -14,7 +14,7 @@
  * 现行口径：一律取 `HUGE_MODIFIER_RATE`（1000%），同类「大幅度」的造成伤害侧取 `-HUGE_MODIFIER_RATE`。
  */
 import { describe, it, expect } from 'vitest';
-import { applyDamage, inflictStatus, sumReduce, type CombatContext } from '../src/engine/action';
+import { applyDamage, grantSecondaryTroopStatuses, inflictStatus, sumReduce, triggerActiveSkill, type CombatContext } from '../src/engine/action';
 import { buffMult, HUGE_MODIFIER_RATE, sumRates } from '../src/engine/formulas';
 import { SKILL_REGISTRY } from '../src/data/skills';
 import { BAIJIA_SKILLS } from '../src/data/baijia';
@@ -106,6 +106,33 @@ function reduceRatesOf(skill: Skill): number[] {
 }
 
 describe('「大幅」减伤的哨兵值（HUGE_MODIFIER_RATE = 1000%）', () => {
+  it('白衣死士规避后保留蛰伏，首次实际受伤消耗，奇袭减伤仅前两回合', () => {
+    const ctx = makeCtx();
+    const victim = ctx.myTeam[0]!;
+    const attacker = ctx.enemyTeam[0]!;
+    victim.general.secondaryTroop = '白衣死士';
+    ctx.currentRound = 0;
+    grantSecondaryTroopStatuses(ctx, victim);
+    inflictStatus(ctx, victim, { type: 'evasion', stacks: 1 }, 'command', 'test_evasion');
+    const physical = { damageType: 'physical' as const, damageSource: 'basic' as const };
+    const strategy = { damageType: 'strategy' as const, damageSource: 'skill' as const };
+    expect(sumReduce(ctx, victim, strategy, attacker)).toBe(HUGE_MODIFIER_RATE);
+    const cast = () => triggerActiveSkill(ctx, attacker,
+      { ...SKILL_REGISTRY.quefu!, triggerRate: 1 }, [victim], [attacker], [attacker, victim]);
+    ctx.currentRound = 1;
+    cast();
+    expect(victim.troops).toBe(victim.general.maxTroops);
+    expect(sumReduce(ctx, victim, physical, attacker)).toBeCloseTo(HUGE_MODIFIER_RATE + 0.15);
+    expect(sumReduce(ctx, victim, strategy, attacker)).toBeCloseTo(HUGE_MODIFIER_RATE + 0.15);
+    cast();
+    expect(victim.troops).toBeLessThan(victim.general.maxTroops);
+    expect(sumReduce(ctx, victim, physical, attacker)).toBeCloseTo(0.15);
+    ctx.currentRound = 2;
+    expect(sumReduce(ctx, victim, strategy, attacker)).toBeCloseTo(0.15);
+    ctx.currentRound = 3;
+    expect(sumReduce(ctx, victim, strategy, attacker)).toBe(0);
+  });
+
   it('90% 会被敌方增伤抵掉，哨兵值一律压到 10% 伤害下限', () => {
     // 敌方造成伤害 +200%（causedMult 3.0）时：
     expect(buffMult(1 + 2, 1, 0.9)).toBeCloseTo(2.1, 5); // 旧口径：还剩 210% 伤害

@@ -22,13 +22,12 @@ import {
   dealDotDamage,
   inflictStatus,
   triggerActiveSkill,
+  triggerCommandSkills,
   type CombatContext,
-  type LockedCommand,
 } from '../src/engine/action';
 import { computeDetailedStats } from '../src/engine/stats';
 import type {
   BattleEvent,
-  CommandSkill,
   CreateStatus,
   General,
   Position,
@@ -120,16 +119,6 @@ const casts = (ctx: CombatContext) =>
 type DamageEv = Extract<BattleEvent, { type: 'damage' }>;
 const damages = (ctx: CombatContext): DamageEv[] =>
   ctx.events.filter((e): e is DamageEv => e.type === 'damage');
-
-/** 其徐如林光环：一类指挥按准备阶段锁定；单元级直接塞进 lockedCommands */
-function qixuAura(ctx: CombatContext, casterId: string): void {
-  ctx.lockedCommands.push({
-    skill: SKILL_REGISTRY.qixu_rulin as CommandSkill,
-    casterId,
-    targets: [],
-    currentRate: 1,
-  } satisfies LockedCommand);
-}
 
 describe('报障 ① · 宝物【筹算】对纯 DoT 谋略主战法生效', () => {
   it('数据前提：庞统【密谋定蜀】整条战法没有 strategy_damage 段，谋略伤害全在恐慌 + 妖术诅咒里', () => {
@@ -241,7 +230,8 @@ describe('报障 ③ · 谋略 DoT 跳伤触发〈诛杀〉', () => {
       unit(general('e3', '大营'), 'enemy'),
     ];
     const ctx = makeCtx([sima, ally], foes, seed);
-    qixuAura(ctx, 'simayi');
+    sima.general.commandSkillIds = ['qixu_rulin'];
+    triggerCommandSkills(ctx, sima);
     // 友军给敌方中军挂恐慌（纯 DoT 谋略战法口径）
     inflictStatus(
       ctx,
@@ -257,6 +247,50 @@ describe('报障 ③ · 谋略 DoT 跳伤触发〈诛杀〉', () => {
     >;
     return { ctx, sima, ally, foes, dot };
   }
+
+  it('主动策略命中有藤甲突击的中军，仍诛杀其大营与前锋', () => {
+    const { ctx, ally, foes } = setup();
+    foes[1].general.passiveSkillIds = ['tengjia_tuji'];
+    const skill: Skill = {
+      id: 'test_active', name: '主动策略', type: 'active', triggerRate: 1, prepare: false,
+      range: 5, targetMode: 'all', targetSide: 'enemy', tags: ['damage'],
+      output: [{ kind: 'strategy_damage', rate: 100, strategyScaled: false }],
+    };
+    triggerActiveSkill(ctx, ally, skill, foes, ctx.myTeam, [...ctx.myTeam, ...foes]);
+    const hits = damages(ctx);
+    expect(hits.filter(d => d.skillId === skill.id).map(d => d.targetId).sort()).toEqual(['e1', 'e2', 'e3']);
+    expect(hits.filter(d => d.subSkill === '诛杀').map(d => d.targetId).sort()).toEqual(['e1', 'e3']);
+  });
+
+  it('藤甲突击降低下一次单体策略伤害，诛杀和后续物理攻击不受影响', () => {
+    const run = (reduced: boolean) => {
+      const { ctx, ally, foes } = setup();
+      if (reduced) inflictStatus(ctx, ally, {
+        type: 'damage_boost', direction: 'caused', rate: -0.5, charges: 1, duration: 999,
+      }, 'passive', 'tengjia_tuji', foes[0].general.id);
+      const skill: Skill = {
+        id: 'test_single', name: '单体策略', type: 'active', triggerRate: 1, prepare: false,
+        range: 5, targetMode: 'random_single', targetSide: 'enemy', tags: ['damage'],
+        output: [
+          { kind: 'strategy_damage', rate: 100, strategyScaled: false },
+          { kind: 'physical_damage', rate: 100 },
+        ],
+      };
+      triggerActiveSkill(ctx, ally, skill, foes, ctx.myTeam, [...ctx.myTeam, ...foes]);
+      expect(ally.statuses.some(s => s.sourceSkillId === 'tengjia_tuji')).toBe(false);
+      return damages(ctx);
+    };
+    const plain = run(false);
+    const reduced = run(true);
+    expect(reduced.some(d => d.subSkill === '诛杀')).toBe(true);
+    expect(reduced.filter(d => d.skillId === 'test_single')).toHaveLength(2);
+    for (const [i, d] of reduced.entries()) {
+      const original = d.skillId === 'test_single' && d.damageType === 'strategy';
+      expect(d.modifiers?.caused.some(s => s.skillId === 'tengjia_tuji')).toBe(original);
+      if (original) expect(d.damage).toBeLessThan(plain[i].damage);
+      else expect(d.damage).toBe(plain[i].damage);
+    }
+  });
 
   it('每一跳都溅射一次：恐慌 2 回合 → 2 次〈诛杀〉，伤害事件带 subSkill 且 skillId = 其徐如林', () => {
     const { ctx, foes, dot } = setup();

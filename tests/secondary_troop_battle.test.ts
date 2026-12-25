@@ -83,6 +83,35 @@ const dmgOf = (rep: Rep, id: string): DmgEvent[] =>
 /** 该次伤害/普攻事件里的全部增减伤来源（含 troop_trait） */
 const modList = (ev: { modifiers?: DamageModifiers }) =>
   [...(ev.modifiers?.caused ?? []), ...(ev.modifiers?.taken ?? []), ...(ev.modifiers?.reduce ?? [])];
+
+describe('骑兵挫锐按伤害结算前的敌军兵力判定', () => {
+  function attacks(traits: GeneralTrait[], backTroops: number, swap: boolean) {
+    const cavalry = [makeGeneral('骑', 'cavalry', { speed: 200, attackRange: 1, traits })];
+    const enemies = [
+      makeGeneral('营', 'infantry', { troops: backTroops, attackRange: 0 }),
+      makeGeneral('前', 'infantry', { position: '前锋', attackRange: 0 }),
+    ];
+    return hitsOf(runBattle({
+      myTeam: swap ? enemies : cavalry, enemyTeam: swap ? cavalry : enemies,
+      seed: 23, maxRounds: 2, facilities: false,
+    }), '骑');
+  }
+
+  it.each([false, true])('并列最高时生效，受击落后后下次不再生效，交换阵营 %s', (swap) => {
+    const hits = attacks(['挫锐'], 9000, swap);
+    expect(hits.map(h => h.targetId)).toEqual(['前', '前']);
+    expect(hits.map(h => h.modifiers?.taken.find(m => m.skillId === 'troop_trait')?.rate ?? 0))
+      .toEqual([0.18, 0]);
+    expect(hits[0].damage).toBeGreaterThan(attacks([], 9000, swap)[0].damage);
+  });
+
+  it('射程之外的大营兵力更高时，攻击前锋没有挫锐加成', () => {
+    const hits = attacks(['挫锐'], 10000, false);
+    expect(hits[0].targetId).toBe('前');
+    expect(hits[0].damage).toBe(attacks([], 10000, false)[0].damage);
+    expect(hits[0].modifiers?.taken.some(m => m.skillId === 'troop_trait')).toBe(false);
+  });
+});
 /** 我方总输出（普攻 + 战法伤害） */
 const totalOut = (rep: Rep, id: string) =>
   hitsOf(rep, id).reduce((s, h) => s + h.damage, 0) + dmgOf(rep, id).reduce((s, d) => s + d.damage, 0);

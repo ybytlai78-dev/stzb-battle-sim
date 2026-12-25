@@ -12,7 +12,7 @@
  * 修复后只有与 `type + direction + damageType` 都相同的跟踪状态才叠层（`isDealStackTrack`）。
  */
 import { describe, it, expect } from 'vitest';
-import { actUnit, inflictStatus, type CombatContext } from '../src/engine/action';
+import { actUnit, applyDamage, inflictStatus, triggerCommandSkills, type CombatContext } from '../src/engine/action';
 import type { BattleEvent, CreateStatus, General, Position, Skill, Status, UnitState } from '../src/engine/types';
 import { SKILL_REGISTRY } from '../src/data/skills';
 import { Rng } from '../src/engine/rng';
@@ -111,6 +111,34 @@ function boosts(u: UnitState, direction: 'caused' | 'taken'): Array<Extract<Stat
   );
 }
 
+it('久战熟谋锁定两位友军，每层使用准备回合的谋略，策略伤害后才叠层，最多五层', () => {
+  const { ctx, enemy } = field();
+  const caster = makeUnit('sima', '中军', 'my');
+  const xun = makeUnit('xun', '大营', 'my');
+  const cao = makeUnit('cao', '前锋', 'my');
+  ctx.myTeam = [xun, caster, cao];
+  ctx.skills = new Map(Object.entries(SKILL_REGISTRY));
+  const id = 'jiuzhan_shumou';
+  caster.general.commandSkillIds = [id];
+  ctx.currentRound = 0;
+  inflictStatus(ctx, caster, { type: 'strategy_buff', amount: 220, duration: 999 }, 'passive', 'prep');
+  triggerCommandSkills(ctx, caster);
+  expect(ctx.lockedCommands[0].targets.map(t => t.general.id).sort()).toEqual(['cao', 'xun']);
+  const rate = (u: UnitState) => boosts(u, 'caused').find(s => s.sourceSkillId === id)?.rate ?? 0;
+  expect(rate(xun)).toBe(0);
+  ctx.currentRound = 1;
+  inflictStatus(ctx, caster, { type: 'strategy_buff', amount: -240, duration: 999 }, 'command', 'lower');
+  applyDamage(ctx, enemy, 10, xun, 'physical', 'basic');
+  expect(rate(xun)).toBe(0);
+  for (let i = 1; i <= 6; i++) {
+    applyDamage(ctx, enemy, 10, xun, 'strategy', 'skill');
+    expect(rate(xun)).toBeCloseTo(0.11 * Math.min(5, i));
+  }
+  expect(rate(cao)).toBe(0);
+  applyDamage(ctx, enemy, 10, caster, 'strategy', 'skill');
+  expect(rate(caster)).toBe(0);
+});
+
 describe('allyDealStack 只认本轨跟踪状态', () => {
   it('敌方持有 taken 状态时，敌方自己造成伤害不会叠「造成伤害提高」层（报障回归）', () => {
     const { ctx, enemy } = field();
@@ -176,6 +204,37 @@ describe('allyDealStack 只认本轨跟踪状态', () => {
 });
 
 describe('知己知彼数据口径：我军侧 caused、敌军侧 taken、两侧初始 0 层', () => {
+  it('敌我各锁定两人，攻击和策略共用名单，阵亡后不补位', () => {
+    const pos: Position[] = ['大营', '中军', '前锋'];
+    const my = pos.map(p => makeUnit('我' + p, p, 'my'));
+    const other = pos.map(p => makeUnit('敌' + p, p, 'enemy'));
+    const id = 'zhiji_zhibi';
+    my[0].general.commandSkillIds = [id];
+    const ctx: CombatContext = {
+      myTeam: my, enemyTeam: other, currentRound: 0, rng: new Rng(123), events: [],
+      skills: new Map([[id, SKILL_REGISTRY[id]]]), lockedCommands: [], stackBuffs: [],
+    };
+    triggerCommandSkills(ctx, my[0]);
+    const { targets, enemyHurtTargets: foes } = ctx.lockedCommands[0];
+    expect(new Set(targets).size).toBe(2);
+    expect(new Set(foes).size).toBe(2);
+    expect(targets.every(t => my.includes(t))).toBe(true);
+    expect(foes!.every(t => other.includes(t))).toBe(true);
+    const selected = [...targets, ...foes!];
+    const event = ctx.events.find(e => e.type === 'skill_target');
+    expect(event).toMatchObject({ skillId: id, targetIds: selected.map(t => t.general.id) });
+    for (const kind of ['physical', 'strategy'] as const) {
+      ctx.currentRound++;
+      for (const src of my.filter(t => t.alive)) for (const dest of other.filter(t => t.alive)) {
+        const start = ctx.events.length;
+        applyDamage(ctx, dest, 10, src, kind, 'skill');
+        const rolled = ctx.events.slice(start).flatMap(e => e.type === 'skill_trigger' && e.skillId === id ? [e.targetId] : []);
+        expect(rolled.sort()).toEqual([src, dest].filter(t => selected.includes(t)).map(t => t.general.id).sort());
+      }
+      targets[0].alive = false;
+      foes![0].alive = false;
+    }
+  });
   const zzb = SKILL_REGISTRY['zhiji_zhibi'] as unknown as {
     allyDealStack: Array<{ status: { direction?: string }; initialLayers?: number }>;
     initialOutput?: Array<{ status: { direction?: string } }>;
