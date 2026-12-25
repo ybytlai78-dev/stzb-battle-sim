@@ -189,6 +189,51 @@ describe('出手排序读「未过期」的速度状态', () => {
   });
 });
 
+describe('准备阶段指挥顺序与首回合行动顺序', () => {
+  it.each(['长弓兵', '疾行'] as const)('%s 不抢在高速曹操之前结算指挥，第一回合才先手', trait => {
+    const slow = dummy('slow', '大营', 90);
+    slow.strategy = 220;
+    slow.troopType = trait === '长弓兵' ? 'archer' : 'cavalry';
+    slow.secondaryTroop = trait === '长弓兵' ? '长弓兵' : '轻骑兵';
+    if (trait === '疾行') slow.secondaryTraits = ['疾行'];
+    slow.commandSkillIds = ['jinkui_yaolue'];
+    const cao = dummy('cao', '大营', 180);
+    cao.commandSkillIds = ['weiwu_zhishi'];
+    const { events } = runBattle({ myTeam: [slow], enemyTeam: [cao], facilities: false, maxRounds: 1, seed: 11 });
+    const prep = events.slice(0, events.findIndex(e => e.type === 'preparation_end'));
+    expect(prep.find(e => e.type === 'battle_start')?.turnOrder).toEqual(['cao', 'slow']);
+    expect(prep.flatMap(e => e.type === 'skill_cast' ? [e.skillId] : [])).toEqual(['weiwu_zhishi', 'jinkui_yaolue']);
+    const lowered = prep.findIndex(e => e.type === 'status_inflicted' && e.unitId === 'slow' && e.statusType === 'strategy_buff');
+    expect(lowered).toBeGreaterThan(-1);
+    expect(prep.findIndex(e => e.type === 'skill_cast' && e.skillId === 'jinkui_yaolue')).toBeGreaterThan(lowered);
+    expect(events.find(e => e.type === 'round_start')?.turnOrder).toEqual(['slow', 'cao']);
+    expect(uniqueActOrder(events, 1)).toEqual(['slow', 'cao']);
+  });
+});
+
+describe('白衣死士·奇袭', () => {
+  it.each([true, false])('准备阶段先于魏武，前两回合先于疾行，白衣在我方 %s', (mine) => {
+    const sima = dummy('sima', '大营', 50);
+    sima.secondaryTroop = '白衣死士';
+    sima.commandSkillIds = ['qixu_rulin', 'shenbing_tianjiang'];
+    const cao = dummy('cao', '大营', 200);
+    cao.troopType = 'cavalry';
+    cao.secondaryTroop = '轻骑兵';
+    cao.secondaryTraits = ['疾行'];
+    cao.commandSkillIds = ['weiwu_zhishi'];
+    const { events } = runBattle({
+      myTeam: [mine ? sima : cao], enemyTeam: [mine ? cao : sima],
+      seed: 11, facilities: false, maxRounds: 3,
+    });
+    const prep = events.slice(0, events.findIndex(e => e.type === 'preparation_end'));
+    expect(prep.flatMap(e => e.type === 'skill_cast' ? [e.skillId] : []))
+      .toEqual(['qixu_rulin', 'shenbing_tianjiang', 'weiwu_zhishi']);
+    expect(uniqueActOrder(events, 1)).toEqual(['sima', 'cao']);
+    expect(uniqueActOrder(events, 2)).toEqual(['sima', 'cao']);
+    expect(uniqueActOrder(events, 3)).toEqual(['cao', 'sima']);
+  });
+});
+
 describe('长弓兵·先发：前 2 回合无条件优先行动（用户 2026-10-19 纠正）', () => {
   it('攻守双方都进先手组；第 3 回合起按速度', () => {
     const archer = toUnit(dummy('archer', '前锋', 90), 'my');

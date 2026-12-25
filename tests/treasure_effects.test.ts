@@ -21,7 +21,7 @@ const ally = (id: string, position: '大营' | '中军' | '前锋') =>
   ({ general: { id, position } }) as unknown as UnitState;
 
 describe('宝物引擎 · 自带特效换算', () => {
-  it('别鸣（1027）10 级：稳固 3×5=15 防御、不移 1×5=5% 攻击伤害减伤、英才 5% 谋略/速度', () => {
+  it('别鸣（1027）10 级：稳固 3×5=15 防御、不移 1×5=5% 全伤害减免、英才 5% 谋略/速度', () => {
     const list = build(1027);
     const def = byType(list, 'defense_buff');
     expect(def).toHaveLength(1);
@@ -30,7 +30,7 @@ describe('宝物引擎 · 自带特效换算', () => {
     const red = byType(list, 'damage_reduce');
     expect(red).toHaveLength(1);
     expect(red[0].rate).toBeCloseTo(0.05, 6); // 1% × 5
-    expect(red[0].damageType).toBe('physical'); // 不移 = 受攻击伤害降低
+    expect(red[0].damageType).toBeUndefined();
 
     const buf = byType(list, 'strategy_buff');
     expect(buf).toHaveLength(1);

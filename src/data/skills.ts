@@ -813,10 +813,10 @@ export const SKILL_REGISTRY: Record<string, Skill> = {
     ],
   },
   /** 金匮要略（张机主战法·一类指挥）：战斗开始后前 3 回合，使我军全体受到的所有伤害降低 20.4%
-   *  （受谋略影响，成长率 0.18/点），同时使我军全体受到伤害时有 50% 几率恢复一定兵力
+   *  （受谋略影响，成长率 0.13/点），同时使我军全体受到伤害时有 50% 几率恢复一定兵力
    *  （恢复率 80%，受谋略影响，成长率 0.75/点）。
    *  战法词条：受到的攻击伤害降低 + 受到的谋略伤害降低 +（持续型急救）满足条件后执行效果恢复兵力——
-   *  同为指挥战法的持续型急救冲突，先施加者生效（张机 vs 刘备皇裔流离）。前 3 回合到期后急救与减伤一并移除 */
+   *  同为指挥战法的持续型急救冲突，先施加者生效（张机 vs 刘备皇裔流离）。每名受益者在自己第 4 回合行动前失去急救和减伤。 */
   jinkui_yaolue: {
     id: 'jinkui_yaolue',
     name: '金匮要略',
@@ -968,7 +968,7 @@ export const SKILL_REGISTRY: Record<string, Skill> = {
   // ─── 批量3（v0.6.3）───
 
   /**
-   * 动如雷震（公孙瓒主战法）：主动战法，35%，我军群体（有效距离内 2–3 个目标，2:1 —— 2 目标 2/3、3 目标 1/3，见 `GROUP_COUNT_WEIGHTS`）
+   * 动如雷震（公孙瓒主战法）：主动战法，35%，我军群体（有效距离内 2–3 个目标，见 `GROUP_COUNT_WEIGHTS`）
    * 追击战法发动率 +100 个百分点（上限 100%）、追击战法伤害提升 40%（受速度属性影响），持续 1 回合。
    * 官方有效距离 3（网易技能库 200955）。
    * 受速度成长率 = **0.2532 / 点**（2026-09-16 三点实测反解，用户提供）：
@@ -1006,13 +1006,13 @@ export const SKILL_REGISTRY: Record<string, Skill> = {
   },
   /**
    * 虎豹督军（曹纯主战法·一类指挥）：官方口径「战斗开始后**首回合**」。
-   * 准备阶段只释放并锁定我军群体（有效距离内 2–3 目标，2:1，不结算）；
+   * 准备阶段锁定我军群体（有效距离内 2–3 目标），首回合结算。
    * 效果在第 1 回合 `round_start` 后结算：进行攻击的伤害提高 50%，该效果每回合开始时减少 1/8。
    * 8 份衰减时点（用户口径 2026-09-18）：**第 1 回合开始才挂上并计数 8/8** → 第 2 回合 7/8 → … → 第 8 回合 1/8。
    * 官方：指挥 A，有效距离 3（网易技能库 200739；来源 dateyuan/七将主战法调研.md §3.1）。
    * 「受攻击属性影响」成长率 = **0.25/点**（用户实测 2026-09-17：攻击 277.8 → 满层 99%、攻击 266 → 96%；
    * 反解区间 [0.24722, 0.25215)，0.25 = 基值/200 即 +200 攻击翻倍）。
-   * 「进行攻击的伤害」沿用既有口径（大赏三军 / 强势 / 冲锋同为不过滤伤害类型）。
+   * 伤害提高适用于物理和策略伤害。
    */
   hubao_dujun: {
     id: 'hubao_dujun',
@@ -1367,7 +1367,7 @@ export const SKILL_REGISTRY: Record<string, Skill> = {
       },
     ],
   },
-  /** 强势（张春华主战法）：主动战法，40%，使敌军群体进行攻击时的伤害降低 48%（受谋略，成长率 0.225/点），并使其陷入犹豫状态，无法发动主动战法，持续 2 回合 */
+  /** 强势（张春华主战法）：40% 发动，使敌军群体造成的物理伤害降低 48%（受张春华谋略影响，成长率 0.225/点），并施加犹豫，持续 2 回合。 */
   qiangshi: {
     id: 'qiangshi',
     name: '强势',
@@ -1379,17 +1379,18 @@ export const SKILL_REGISTRY: Record<string, Skill> = {
     targetSide: 'enemy',
     tags: ['damage_boost', 'hesitation'],
     output: [
-      { kind: 'inflict_status', status: { type: 'damage_boost', rate: -0.48, duration: 2, direction: 'caused', strategyScaled: true, growthRate: 0.225 } },
+      { kind: 'inflict_status', status: { type: 'damage_boost', rate: -0.48, duration: 2, direction: 'caused', damageType: 'physical', strategyScaled: true, growthRate: 0.225 } },
       { kind: 'inflict_status', status: { type: 'hesitation', duration: 2 } },
     ],
   },
-  /** 怒浪伐敌（蒋钦主战法）：普通攻击后，对攻击目标发动一次袭击 240%（每发动一次发动率提高 10%，可叠加——发动率递增暂未建模） */
+  /** 怒浪伐敌（蒋钦主战法）：普通攻击后袭击 240%，每次成功发动后发动率提高 10 个百分点。 */
   nulang_fadi: {
     id: 'nulang_fadi',
     name: '怒浪伐敌',
     type: 'pursuit',
     range: 0,
     triggerRate: 0.4,
+    triggerRateBoostPerCast: 0.1,
     tags: ['damage'],
     output: [{ kind: 'physical_damage', rate: 240 }],
   },
@@ -1679,6 +1680,7 @@ export const SKILL_REGISTRY: Record<string, Skill> = {
   },
   /** 楚歌四起（A 主动）：1 回合准备，使敌军群体陷入恐慌状态，每回合损失较多兵力（127% 受谋略），持续 2 回合 */
   chuge_siqi: {
+    groupCount: [2, 3],
     id: 'chuge_siqi',
     name: '楚歌四起',
     type: 'active',
@@ -1692,6 +1694,7 @@ export const SKILL_REGISTRY: Record<string, Skill> = {
   },
   /** 焰焚箕轸（A 主动）：1 回合准备，对敌军群体策略攻击 119%（受谋略）+ 燃烧 119%（受谋略），持续 1 回合 */
   yanfen_jizhen: {
+    groupCount: [2, 3],
     id: 'yanfen_jizhen',
     name: '焰焚箕轸',
     type: 'active',
@@ -1727,6 +1730,7 @@ export const SKILL_REGISTRY: Record<string, Skill> = {
   },
   /** 奇术折冲（A 主动·示例）：使敌军群体陷入妖术状态（116% 受谋略），持续 2 回合 */
   qishu_zhechong: {
+    groupCount: [2, 3],
     id: 'qishu_zhechong',
     name: '奇术折冲',
     type: 'active',
@@ -2464,7 +2468,7 @@ export const SKILL_REGISTRY: Record<string, Skill> = {
       { kind: 'strategy_damage', rate: 143, strategyScaled: true, growthRate: 1.475, targetMode: 'random_single' },
     ],
   },
-  /** 敛众定气（A 主动）：移除我军全体的有害效果，立即恢复一定兵力（85%）。50% 几率免疫围困未建模 */
+  /** 敛众定气（A 主动）：移除我军全体可解除的有害效果（保留藤甲兵受火伤产生的暴走），立即恢复一定兵力（85%）。50% 几率免疫围困未建模 */
   lianzhong_dingqi: {
     id: 'lianzhong_dingqi',
     name: '敛众定气',
@@ -2545,6 +2549,7 @@ export const SKILL_REGISTRY: Record<string, Skill> = {
   },
   /** 风声鹤唳（A 主动）：1 回合准备，使敌军群体陷入恐慌（130%），并使其受到策略攻击时的伤害提高 12%，持续 2 回合 */
   fengsheng_heli: {
+    groupCount: [2, 3],
     id: 'fengsheng_heli',
     name: '风声鹤唳',
     type: 'active',
@@ -3650,7 +3655,8 @@ export const SKILL_REGISTRY: Record<string, Skill> = {
       },
     ],
   },
-  /** 缓师徐持（沮授主战法·一类指挥）：已行动的敌军受到伤害后，50%（受谋略，成长率 0.125/点·包内 f0=153 槽 f12÷200）
+  /** 缓师徐持（沮授主战法·一类指挥）：准备阶段锁定敌军群体两人，整场不补选。
+   *  锁定者本回合已行动后每次受伤，50%（受谋略，成长率 0.125/点·包内 f0=153 槽 f12÷200）
    *  令目标攻/防/谋/速 -20 点，独立判定两次，可叠加至战斗结束。-20 点数不受谋略。 */
   huanshi_xuchi: {
     id: 'huanshi_xuchi',
@@ -3659,9 +3665,10 @@ export const SKILL_REGISTRY: Record<string, Skill> = {
     phase: 'prep',
     range: 5,
     triggerRate: 1,
-    targetMode: 'self',
+    targetSide: 'enemy',
+    targetMode: 'group',
     onHurt: {
-      victim: 'enemy',
+      victim: 'locked',
       rate: 0.5,
       rateStrategyScaled: true,
       rateGrowthRate: 0.125,
@@ -4208,7 +4215,7 @@ export const SKILL_REGISTRY: Record<string, Skill> = {
     output: [],
   },
 
-  /** 空城（B 一类指挥）：前 2 回合受击 70% 当场规避免疫当次。第 3 回合起钩子不跑。 */
+  /** 空城（B 一类指挥）：受击时判定当次规避，持续至本人第 3 回合开始行动前。 */
   kongcheng: {
     id: 'kongcheng',
     name: '空城',
@@ -4222,6 +4229,7 @@ export const SKILL_REGISTRY: Record<string, Skill> = {
       victim: 'self',
       timing: 'before_damage',
       endRound: 2,
+      untilNextRoundAct: true,
       rate: 0.7,
       applyTo: 'victim',
       output: [{ kind: 'grant_evasion', stacks: 1, target: 'self' }],
@@ -5226,12 +5234,7 @@ export const SKILL_REGISTRY: Record<string, Skill> = {
   },
   /**
    * 铁戟金戈（B 准备主动·距离 4·35%·敌军群体 2-3 目标）：
-   * 每次释放 **50/50 随机**：2 目标 330% 或 3 目标 225%（用户 2026-09-19 口径，非「按存活数自动选」）。
-   * 实现：`random_pick count:1` 两组互斥输出（各带 `targetMode:'group'` + groupCount 2/3 独立重选目标）；
-   *   外层 `targetMode:'all'` 仅占位（不消耗 RNG，实际目标与目标数由内层段重选）。
-   *   （不用 `groupCount:[2,3]`：那会随机目标数但伤害率固定，无法「2目标配 330% / 3目标配 225%」。）
-   * 边界：有效距离内不足 3 人时，3 目标组按实际人数取满（skillTargets 截断）。
-   * 引擎配套：**无需新机制**（random_pick + 段级 targetMode/groupCount 已有）。
+   * 按选中的敌军人数结算，至多两人用 330%，三人用 225%。
    */
   tieji_jinge: {
     id: 'tieji_jinge',
@@ -5240,8 +5243,8 @@ export const SKILL_REGISTRY: Record<string, Skill> = {
     prepare: true,
     range: 4,
     triggerRate: 0.35,
-    // 外层仅占位（敌军群体候选）；实际 2/3 目标由内层 random_pick 段重选
-    targetMode: 'all',
+    targetMode: 'group',
+    groupCount: [2, 3],
     targetSide: 'enemy',
     tags: ['damage'],
     output: [
@@ -5249,9 +5252,10 @@ export const SKILL_REGISTRY: Record<string, Skill> = {
         kind: 'random_pick',
         count: 1,
         options: [
-          [{ kind: 'physical_damage', rate: 330, targetMode: 'group', groupCount: 2 }],
-          [{ kind: 'physical_damage', rate: 225, targetMode: 'group', groupCount: 3 }],
+          [{ kind: 'physical_damage', rate: 330 }],
+          [{ kind: 'physical_damage', rate: 225 }],
         ],
+        byTargetCount: true,
       },
     ],
   },
@@ -6066,15 +6070,14 @@ export const SKILL_REGISTRY: Record<string, Skill> = {
    * 久战熟谋（A 一类指挥·距离 3·友军群体 2 目标）：
    * 使友军群体**每造成一次策略伤害后**，其策略伤害提高 5%（受谋略属性影响），最多叠加 5 次。
    * 官方 id 200959（1 级 2.5%）。
-   * 引擎配套：**新增 `BaseSkill.allyDealStack`** —— 准备阶段把状态挂到锁定友军身上，
-   *   此后该单位每次造成匹配伤害（`damageType:'strategy'`）时同源再施加一次（叠层/上限由 `maxStacks:5` 控制）。
-   * 受谋略缩放但成长率未确认 → `growthRate` 留空（基值 5%；初始施加与叠层都按基值，待成长率确认后统一补）。
+   * 准备阶段锁定自身以外的两名友军，首次造成策略伤害后获得第一层。
    */
   jiuzhan_shumou: {
     id: 'jiuzhan_shumou',
     name: '久战熟谋',
     type: 'command',
     phase: 'prep',
+    excludeSelfTarget: true,
     range: 3,
     triggerRate: 1,
     targetMode: 'group',
@@ -6083,6 +6086,7 @@ export const SKILL_REGISTRY: Record<string, Skill> = {
     tags: ['damage_boost'],
     output: [],
     allyDealStack: {
+      initialLayers: 0,
       damageType: 'strategy',
       status: {
         type: 'damage_boost',
@@ -8511,8 +8515,7 @@ export const SKILL_REGISTRY: Record<string, Skill> = {
    *   来源 https://stzb.163.com/m/skilllist/200849.html
    * 口径（策略 A，2026-09-20；推定处已标注）：
    *   ① 官方两版拼接 → 取**前半 v1**（策略 A ②；`desc` 与 `desc(level1)` 两处均含拼接，取前半）。
-   *   ② 分支 A / 分支 B 之间的「或」官方未说明判定方式 → **50/50 随机**（复用既有 `random_pick`
-   *      count:1 + 两组 options；同「三军夺帅 或=50/50 随机」同类推定）——**推定**。
+   *   ② 按选中的敌军人数选择分支，至多两人用 A，三人用 B。
    *   ③ 属性下降段「受攻击属性影响」官方未给成长系数 → `attackScaled: true` + `growthRate` 缺
    *      （按基值不缩放）→ 登记 `src/data/listing.ts` 的 `OFFLINE_MAIN_SKILLS` → **武将下架**
    *      （上架池保持 80，待 scripts/derive_growth_rate.mjs 反解）。
@@ -8521,10 +8524,6 @@ export const SKILL_REGISTRY: Record<string, Skill> = {
    *   ⑤ 减益段用 `sameTargetsAsLastDamage: true`（打在攻击段同一批命中目标上，不重选池——二夫之勇先例）；
    *      多条属性用 `status: CreateStatus[]` + `applyAll: true`（黄天余音四维先例）。
    *   ⑥ 持续 2 回合 = `duration: 2`（2026-09-20 口径：duration = 官方字面回合数）。
-   * 引擎配套：**零引擎改动**（`random_pick` + 段级 targetMode/groupCount + `sameTargetsAsLastDamage`
-   *   + status 数组 `applyAll` 均已存在）。
-   * 注：外层 `targetMode:'all'` / `targetSide:'enemy'` 仅占位（不消耗 RNG；实际目标与目标数由内层
-   *   random_pick 各分支的段级 targetMode / targetSide 重选——铁戟金戈同款写法）。
    */
   bingxing_qiaobian: {
     id: 'bingxing_qiaobian',
@@ -8533,8 +8532,8 @@ export const SKILL_REGISTRY: Record<string, Skill> = {
     prepare: true,
     range: 4,
     triggerRate: 0.4,
-    // 外层仅占位（不消耗 RNG）；实际 2/3 目标与敌我属性段由内层 random_pick 分支重选
-    targetMode: 'all',
+    targetMode: 'group',
+    groupCount: [2, 3],
     targetSide: 'enemy',
     tags: [
       'damage',
@@ -8549,10 +8548,11 @@ export const SKILL_REGISTRY: Record<string, Skill> = {
       {
         kind: 'random_pick',
         count: 1,
+        byTargetCount: true,
         options: [
           // 分支 A：敌军群体 2 目标
           [
-            { kind: 'physical_damage', rate: 260, targetMode: 'group', groupCount: 2 },
+            { kind: 'physical_damage', rate: 260 },
             {
               kind: 'inflict_status',
               targetSide: 'enemy',
@@ -8578,7 +8578,7 @@ export const SKILL_REGISTRY: Record<string, Skill> = {
           ],
           // 分支 B：敌军全体 3 目标
           [
-            { kind: 'physical_damage', rate: 200, targetMode: 'all' },
+            { kind: 'physical_damage', rate: 200 },
             {
               kind: 'inflict_status',
               targetSide: 'enemy',
@@ -8611,7 +8611,7 @@ export const SKILL_REGISTRY: Record<string, Skill> = {
    *   ③ 「下 2 次造成的策略伤害提高 30%」的 2 次按**每个目标各自 2 次**（`charges: 2`）——**推定**。
    *   ④ 「持续 2 回合」作用于减伤段 → `duration: 2`；策略增伤段按次数计（`duration: 999` + `charges: 2`）。
    *   ⑤ 「我军群体（有效距离内 2-3 个目标）」= `targetMode:'group'` + `groupCount: [2,3]`
-   *      （select_type=34：2 目标 2/3、3 目标 1/3，权重表见 `src/engine/target.ts` 的 `GROUP_COUNT_WEIGHTS`）。
+   *      （select_type=34，权重表见 `src/engine/target.ts` 的 `GROUP_COUNT_WEIGHTS`）。
    *   ⑥ 减伤 20% / 增伤 30% 均「受谋略属性影响」而官方未给成长系数 → `strategyScaled: true` + `growthRate` 缺
    *      （按基值不缩放）→ 登记 `src/data/listing.ts` 的 `OFFLINE_MAIN_SKILLS` → **武将下架**（上架池保持 80）。
    *   ⑦ 「怯战(预备)」= 官方 effect 标签即为**预备型** → 用 `pendingNextAct`（引擎件②）。
@@ -10391,7 +10391,7 @@ export const SKILL_REGISTRY: Record<string, Skill> = {
    *   弓兵攻击距离 -2，骑兵发动主动战法造成的伤害降低 50.0%，步兵无法恢复兵力，效果持续 1 回合。
    *   【追加】吕布发动此战法造成的伤害无视兵种相克。
    *   来源 https://stzb.163.com/m/skilllist/200834.html（id 200834；1 级 100%）。
-   * 口径：① 目标数 `groupCount: [2,3]`（select_type=34：2 目标 2/3、3 目标 1/3，见 `GROUP_COUNT_WEIGHTS`）；
+   * 口径：① 目标数 `groupCount: [2,3]`（select_type=34，见 `GROUP_COUNT_WEIGHTS`）；
    *   ② 三条减益按**目标兵种**过滤（`inflict_status.troopTypes`）：弓兵攻击距离 −2 / 骑兵主动战法伤害 −50% /
    *   步兵围困，均持续 1 回合；
    *   ③ 追加（吕布，同名多张卡都算）→ `conditional` 二选一的 `ignoresTroopCounter`。
@@ -11527,7 +11527,7 @@ export const SKILL_REGISTRY: Record<string, Skill> = {
    * 绝水遏敌（A 准备主动·距离 4·发动率 50%·目标「敌军群体（有效距离内 2-3 个目标）」）：
    * 1 回合准备，对敌军群体发动强力策略攻击（伤害率 230.0%，受谋略属性影响），并使其无法恢复兵力，持续 1 回合。
    * 官方 https://stzb.163.com/m/skilllist/200826.html（id 200826；1 级 115%）。
-   * 口径：① `prepare: true`（1 回合准备）+ `groupCount: [2,3]`（select_type=34：2 目标 2/3、3 目标 1/3，见 `GROUP_COUNT_WEIGHTS`）；
+   * 口径：① `prepare: true`（1 回合准备）+ `groupCount: [2,3]`（select_type=34，见 `GROUP_COUNT_WEIGHTS`）；
    *   ②「无法恢复兵力」= `siege`（围困）状态 1 回合（仓库既有口径：围困拦截一切恢复）；
    *   ③ 策略 230% 受谋略、官方未给系数 → `strategyScaled` + `growthRate` 留空（按基值）
    *   → 登记 `OFFLINE_LEARNABLE_SKILLS`（下架）。
@@ -11853,7 +11853,7 @@ export const SKILL_REGISTRY: Record<string, Skill> = {
    *      准备阶段**不挂任何层** —— 我军侧两条 `allyDealStack` 轨标 `initialLayers: 0`（首层由首次匹配伤害
    *      60% 判定成功时施加），敌军侧不再有 `initialOutput` 免费首层（同样从 0 层起，靠 `onHurt` 判定叠层）；
    *      此后每次匹配伤害 60% 判定 +1 层，合计封顶 5 层（即 +8%→+40%）；两条轨完全独立、互不影响。
-   *   ④ `targetMode:'all'` = 「我军群体 / 敌军群体」在本仓库 3 将阵容下取全体；施法者阵亡后效果仍在
+   *   ④ 准备时分别锁定我军 2 人、敌军 2 人，阵亡不补位。施法者阵亡后效果仍在
    *      （`retainAfterDeath`，一类指挥口径）。
    * 全文无「受 XX 属性影响」→ 不登记下架（**上架**）。
    */
@@ -11864,7 +11864,9 @@ export const SKILL_REGISTRY: Record<string, Skill> = {
     phase: 'prep',
     range: 5,
     triggerRate: 1,
-    targetMode: 'all',
+    targetMode: 'group',
+    groupCount: 2,
+    enemyHurtGroupCount: 2,
     targetSide: 'ally',
     retainAfterDeath: true,
     tags: ['damage_boost'],

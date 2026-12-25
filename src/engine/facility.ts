@@ -27,8 +27,7 @@
  *    （不在 20 个伤害调用点各改一遍）。
  *
  * 状态来源统一 `facility:<营 id>`（见 `facility-source.ts`）：`action.ts` 的冲突判定
- * 会把设施状态当作「与后续战法不冲突」的既有状态排除，避免铁壁营的 1 层规避把
- * 雪奋短兵等战法规避顶掉（设施是准备阶段白给的一次性效果，不应反向锁死战法）。
+ * 默认排除已有设施状态。母仪浮梦和九锡黄龙检查规避时也计入铁壁营。
  */
 import type { CombatContext } from './action';
 import { effectiveStat, formatAttrChangeDetail } from './action';
@@ -201,7 +200,7 @@ export function applyFacilityBonuses(
 
       case 'evasion': {
         // 铁壁营：单体规避 1 层（免疫首次伤害）。复用现有 evasion 状态机；
-        // 来源前缀让 action.ts 的冲突判定不把它当成「既有战法规避」。
+        // 来源前缀供 action.ts 区分设施和战法规避。
         const unit = pickOne();
         const status: Status = { type: 'evasion', stacks: 1, ...baseStatus(facility) };
         unit.statuses.push(status);

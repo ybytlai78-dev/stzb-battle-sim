@@ -7,7 +7,7 @@
  * 恢复率公式（调研）：实际恢复率 = roundRate(基础 + 成长率×(谋略-80))，谋略 80 时 = 描述值
  */
 import { describe, it, expect } from 'vitest';
-import { actUnit, applyDamage, recoverTroops, triggerCommandSkills, inflictStatus, tickStatuses, type CombatContext } from '../src/engine/action';
+import { actUnit, applyDamage, dealDotDamage, recoverTroops, sumReduce, triggerActiveSkill, triggerCommandSkills, inflictStatus, tickStatuses, type CombatContext } from '../src/engine/action';
 import type { BattleEvent, Position, UnitState } from '../src/engine/types';
 import { Rng } from '../src/engine/rng';
 import { SKILL_REGISTRY } from '../src/data/skills';
@@ -86,6 +86,50 @@ function hitUntil(ctx: CombatContext, e1: UnitState, predicate: () => boolean, m
   }
   return maxHits;
 }
+
+describe('张机敛众定气', () => {
+  it.each(['burning', 'ignite'] as const)('解除普通暴走，保留藤甲兵受 %s 伤害产生的暴走', (dotType) => {
+    const ctx = makeCtx();
+    const zhangji = makeUnit('zhangji', { position: '大营' });
+    const wutugu = makeUnit('wutugu', { position: '中军' });
+    const menghuo = makeUnit('menghuo');
+    const foe = makeUnit('foe');
+    foe.side = 'enemy';
+    ctx.myTeam = [zhangji, wutugu, menghuo];
+    ctx.enemyTeam = [foe];
+    for (const ally of [wutugu, menghuo]) ally.general.secondaryTroop = '藤甲兵';
+    const dingqi = SKILL_REGISTRY.lianzhong_dingqi;
+    if (dingqi.type !== 'active') throw new Error('敛众定气应为主动战法');
+    const skill = { ...dingqi, triggerRate: 1 };
+    const cleanse = () => triggerActiveSkill(ctx, zhangji, skill, ctx.enemyTeam, ctx.myTeam, ctx.enemyTeam);
+    const rage = (u: UnitState) => u.statuses.find(s => s.type === 'rampage');
+    inflictStatus(ctx, wutugu, { type: 'rampage', duration: 2 }, 'active', 'yaoshu', foe.general.id);
+    expect(rage(wutugu)?.sourceSkillId).toBe('yaoshu');
+    cleanse();
+    expect(rage(wutugu)).toBeUndefined();
+    for (const ally of [wutugu, menghuo]) {
+      inflictStatus(ctx, ally, { type: dotType, duration: 2, rate: 100, growthRate: 1 }, 'active', 'test_fire', foe.general.id);
+      if (dotType === 'ignite') {
+        // 普攻消耗一次性引燃标记并结算火伤。
+        applyDamage(ctx, ally, 500, foe, 'physical', 'basic');
+      } else {
+        const fire = ally.statuses.find(s => s.type === 'burning');
+        if (fire?.type !== 'burning') throw new Error('缺少燃烧状态');
+        dealDotDamage(ctx, ally, fire);
+        expect(ally.statuses).toContain(fire);
+      }
+      expect(rage(ally)?.sourceSkillId).toBe('trait_tengjia');
+    }
+    const before = [wutugu, menghuo].map(ally => ({ ...rage(ally) }));
+    const troops = [wutugu.troops, menghuo.troops];
+    cleanse();
+    for (const [i, ally] of [wutugu, menghuo].entries()) {
+      expect(rage(ally)).toEqual(before[i]);
+      expect(ally.statuses.some(s => s.type === dotType)).toBe(false);
+      expect(ally.troops).toBeGreaterThan(troops[i]);
+    }
+  });
+});
 
 describe('持续型急救（受击触发恢复）', () => {
   it('一类指挥准备阶段对友军全体施加：刘备 + 友军均挂持续型急救，恢复率按施法者谋略缩放冻结', () => {
@@ -231,9 +275,23 @@ describe('持续型急救（受击触发恢复）', () => {
     );
     expect(hits, '围困期间急救判定成功应产生 siege_blocked').toBeLessThan(100);
     expect(healEvents(ctx).length).toBe(0); // 恢复被拦截
+    expect(ctx.firstAidCounters![0]).toMatchObject({ triggerCount: 0, rate: 50 });
   });
 
-  it('时限持续型急救（金匮要略 duration 3）：前 3 回合生效，第 3 回合末到期移除；皇裔流离（无时限）整场常驻', () => {
+  it('围困拦截的急救不计入皇裔流离的第三次生效，解除后继续累计', () => {
+    const { ctx, liubei, u1, e1 } = field();
+    triggerCommandSkills(ctx, liubei);
+    const counter = ctx.firstAidCounters![0];
+    counter.triggerCount = 2;
+    inflictStatus(ctx, u1, { type: 'siege', duration: 2 }, 'active', 'quhu_tunlang');
+    hitUntil(ctx, e1, () => ctx.events.some(e => e.type === 'siege_blocked'));
+    expect(counter).toMatchObject({ triggerCount: 2, rate: 50 });
+    u1.statuses = u1.statuses.filter(s => s.type !== 'siege');
+    hitUntil(ctx, e1, () => healEvents(ctx).length > 0);
+    expect(counter).toMatchObject({ triggerCount: 3, rate: 55 });
+  });
+
+  it('金匮要略在各自第 4 回合行动前同时失去减伤与急救，皇裔流离整场常驻', () => {
     // 张机金匮要略：前 3 回合急救（准备阶段施加 currentRound=0 → 回合末递减）
     const ctx = makeCtx();
     ctx.currentRound = 0;
@@ -250,13 +308,35 @@ describe('持续型急救（受击触发恢复）', () => {
     )!.detail;
     expect(detail).toContain('持续 3 回合');
 
-    // 回合 1/2/3 末递减：3→2→1→0 移除
+    // 第 3 回合末只归零计时，尚未失效。
     for (const round of [1, 2, 3]) {
       ctx.currentRound = round;
       tickStatuses(ctx, ctx.myTeam);
     }
-    expect(u1.statuses.some((s) => s.type === 'first_aid')).toBe(false);
-    expect(ctx.events.some((e) => e.type === 'status_expired' && e.statusType === 'first_aid')).toBe(true);
+    const effects = (unit: UnitState) => unit.statuses.filter(s => s.sourceSkillId === 'jinkui_yaolue').map(s => s.type);
+    expect(effects(u1)).toEqual(['damage_reduce', 'first_aid']);
+    expect(effects(zhangji)).toEqual(['damage_reduce', 'first_aid']);
+    ctx.currentRound = 4;
+    // 只在测试里固定急救判定成功，避免随机未触发掩盖时点错误。
+    ctx.firstAidCounters!.find(c => c.skillId === 'jinkui_yaolue')!.rate = 100;
+    const hit = (unit: UnitState) => {
+      const offset = ctx.events.length;
+      applyDamage(ctx, unit, 500, undefined, 'physical', 'basic');
+      return ctx.events.slice(offset).some(e => e.type === 'heal' && e.skillId === 'jinkui_yaolue');
+    };
+    expect(hit(zhangji)).toBe(true);
+    actUnit(ctx, zhangji);
+    expect(effects(zhangji)).toEqual([]);
+    expect(sumReduce(ctx, zhangji)).toBe(0);
+    expect(hit(zhangji)).toBe(false);
+    expect(sumReduce(ctx, u1)).toBeGreaterThan(0);
+    expect(hit(u1)).toBe(true);
+    inflictStatus(ctx, u1, { type: 'confusion', duration: 1 }, 'active', 'test_confusion');
+    actUnit(ctx, u1);
+    expect(effects(u1)).toEqual([]);
+    expect(sumReduce(ctx, u1)).toBe(0);
+    expect(hit(u1)).toBe(false);
+    expect(ctx.events.filter(e => e.type === 'status_expired' && e.statusType === 'first_aid')).toHaveLength(2);
 
     // 对照：皇裔流离无时限 → remaining Infinity，任意回合末不减
     const ctx2 = makeCtx();

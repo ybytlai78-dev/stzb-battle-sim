@@ -68,6 +68,30 @@ function makeCtx(round = 1, seed = 1): CombatContext {
 
 const CONFUSE: CreateStatus = { type: 'confusion', duration: 2 };
 
+describe('宝物 · 不移的伤害范围', () => {
+  it.each([
+    [1027, '别鸣', 0.05, 0.05],
+    [1111, '星汉', 0.05, 0.05],
+    [1135, '奋髯', 0.05, 0.05],
+    [1018, '惊鲵', 0.05, 0],
+    [1099, '障日', 0.10, 0],
+    [1129, '天问', 0.05, 0],
+  ] as const)('%i %s 满级的物理与谋略减伤', (treasureId, _name, physical, strategy) => {
+    const ctx = makeCtx();
+    const target = makeUnit('t');
+    ctx.myTeam = [target];
+    const effects = buildTreasureStatuses({ treasureId, level: 10 }, target.general)
+      .filter((effect) => effect.label === '不移');
+    expect(effects).toHaveLength(1);
+    const { create, sourceId } = effects[0];
+    inflictStatus(ctx, target, create, 'passive', sourceId, target.general.id);
+    expect(sumReduce(ctx, target, { damageType: 'physical', damageSource: 'basic' })).toBeCloseTo(physical);
+    expect(sumReduce(ctx, target, { damageType: 'physical', damageSource: 'skill' })).toBeCloseTo(physical);
+    expect(sumReduce(ctx, target, { damageType: 'strategy', damageSource: 'skill' })).toBeCloseTo(strategy);
+    expect(sumReduce(ctx, target, { damageType: 'strategy', dotType: 'burning' })).toBeCloseTo(strategy);
+  });
+});
+
 describe('宝物 · 控制延时 / 免疫 / 反击 / 回合钩子', () => {
   it('惑言（控制时长 +1）：主战法控制 2 回合 → 3 回合，并消耗 1 次 charges', () => {
     const ctx = makeCtx();
@@ -311,6 +335,27 @@ describe('宝物 · 控制延时 / 免疫 / 反击 / 回合钩子', () => {
     expect(from(male)).toHaveLength(0);
     expect(from(female)).toHaveLength(1);
     expect(from(female)[0]).toMatchObject({ type: 'heal_out_boost', rate: 0.3 });
+  });
+
+  it('星汉归心受围困拦截，解除后按下一次双数发动恢复', () => {
+    const ctx = makeCtx();
+    const h = makeUnit('h');
+    h.troops = 5000;
+    h.wounded = 2000;
+    ctx.myTeam = [h];
+    inflictStatus(ctx, h, { type: 'treasure_ally_active_heal', every: 2, rate: 150, duration: 999 }, 'passive', 'treasure:1111:3', 'h');
+    inflictStatus(ctx, h, { type: 'siege', duration: 2 }, 'active', 'quhu_tunlang');
+    const cast = () => applyTreasureAfterActive(ctx, h, { id: 'any' } as never);
+    cast();
+    cast();
+    expect(h.troops).toBe(5000);
+    expect(h.wounded).toBe(2000);
+    expect(ctx.events).toContainEqual({ type: 'siege_blocked', unitId: 'h', skillId: 'treasure:1111:3' });
+    h.statuses = h.statuses.filter(s => s.type !== 'siege');
+    cast();
+    expect(h.troops).toBe(5000);
+    cast();
+    expect(h.troops).toBeGreaterThan(5000);
   });
 
   it('鸠佑 / 归心 / 阵舞：主战法发动后钩子', () => {

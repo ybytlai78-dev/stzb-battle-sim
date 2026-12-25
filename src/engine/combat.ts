@@ -116,7 +116,7 @@ export function runBattle(config: BattleConfig): BattleReport {
   // 准备阶段的「施加顺序」：此刻宝物 / 陈寿状态尚未挂载，与历史行为逐字节一致。
   // 冲突判定「先施加者生效」依赖这条遍历顺序，故它只用于施加，不用于战法结算。
   const applyOrder = buildTurnOrder([...myTeam, ...enemyTeam], turnOrderTieBreaks);
-  // 准备阶段战法结算用的出手顺序：宝物 / 陈寿状态挂载后按**生效速度**重排（见 `prep_phase: 'skill'` 之前）
+  // 准备阶段战法结算时奇袭优先，同优先级按生效速度重排。
   let turnOrder = applyOrder;
   const battleStartEv: Extract<BattleEvent, { type: 'battle_start' }> = {
     type: 'battle_start',
@@ -127,11 +127,10 @@ export function runBattle(config: BattleConfig): BattleReport {
   /**
    * 按**当前生效速度**重算准备阶段的出手顺序。
    * 必须在每一个「准备阶段会改速度」的环节之后调用（宝物 / 陈寿状态 → 战法阶段前；battle_start 被动 → 一类指挥前），
-   * 否则会出现「战报里战斗开始前慢将先手、正式回合却是快将先手」的两套顺序（用户 2026-11-06 报障）。
+   * 准备阶段和正式回合分别记录，疾行、长弓兵先发从第 1 回合起参与排序。
    */
   const refreshTurnOrder = (): void => {
-    turnOrder = buildTurnOrder([...myTeam, ...enemyTeam], turnOrderTieBreaks);
-    battleStartEv.turnOrder = turnOrder.map((u) => u.general.id);
+    turnOrder = buildTurnOrder([...myTeam, ...enemyTeam], turnOrderTieBreaks, 0);
   };
 
   // ── 设施加成（四大营）：战报顺序在「部队加成」之前，但必须**晚于** applyTeamBonus ──
@@ -212,9 +211,11 @@ export function runBattle(config: BattleConfig): BattleReport {
     triggerCommandSkills(ctx, unit);
     if (index + 1 >= turnOrder.length) break;
     const tailIds = new Set(turnOrder.slice(index + 1).map((u) => u.general.id));
-    const fresh = buildTurnOrder([...myTeam, ...enemyTeam], turnOrderTieBreaks);
+    const fresh = buildTurnOrder([...myTeam, ...enemyTeam], turnOrderTieBreaks, 0);
     turnOrder.splice(index + 1, Number.MAX_SAFE_INTEGER, ...fresh.filter((u) => tailIds.has(u.general.id)));
   }
+  // 记录逐人重排后实际执行指挥战法的顺序，保留已行动者的位置。
+  battleStartEv.turnOrder = turnOrder.map((u) => u.general.id);
   events.push({ type: 'preparation_end' });
 
   // ── 正式回合 1..maxRounds ──
@@ -268,9 +269,6 @@ export function runBattle(config: BattleConfig): BattleReport {
     );
     const roundOrderIds = roundOrder.map((u) => u.general.id);
     roundStartEv.turnOrder = roundOrderIds;
-    // 准备阶段的「始」出手顺序与第 1 回合实际序对齐（含先手组 / 准备阶段速度变化）；
-    // 正式回合仍以各自 round_start.turnOrder 为权威（回合前钩子可能再改速度）。
-    if (round === 1) battleStartEv.turnOrder = roundOrderIds;
 
     for (const unit of roundOrder) {
       if (winner) break;
@@ -368,12 +366,18 @@ export function buildTurnOrderTieBreaks(
   return tieBreaks;
 }
 
-/** 出手顺序：速度（含速度增益）降序 → 同速站位先手（前锋>中军>大营）→ 同速同站位用中立 tie-break */
+/** 战法按奇袭、速度、站位、同速随机值排序。第 0 回合为准备阶段，省略回合只排施加顺序。 */
 export function buildTurnOrder(
   units: UnitState[],
-  tieBreaks?: ReadonlyMap<UnitState, number>
+  tieBreaks?: ReadonlyMap<UnitState, number>,
+  round?: number
 ): UnitState[] {
+  const ambush = round != null && round <= SECONDARY_TROOPS.白衣死士.priorityRounds!;
   const sortBySpeed = (a: UnitState, b: UnitState): number => {
+    if (ambush) {
+      const first = Number(b.general.secondaryTroop === '白衣死士') - Number(a.general.secondaryTroop === '白衣死士');
+      if (first !== 0) return first;
+    }
     const sa = effectiveStat(a, 'speed', { ignoreExpired: true });
     const sb = effectiveStat(b, 'speed', { ignoreExpired: true });
     if (sb !== sa) return sb - sa;
@@ -391,6 +395,7 @@ export function buildPriorityOrder(
   skills: Map<string, Skill>,
   tieBreaks?: ReadonlyMap<UnitState, number>
 ): UnitState[] {
+  if (round === 0) return buildTurnOrder(turnOrder.filter(u => u.alive), tieBreaks, 0);
   const troopPriority = (u: UnitState): boolean => {
     const troop = u.general.secondaryTroop ? SECONDARY_TROOPS[u.general.secondaryTroop] : undefined;
     // 先发 / 奇袭：前 N 回合无条件优先行动（攻守双方同口径，用户 2026-10-19 纠正）
@@ -413,17 +418,12 @@ export function buildPriorityOrder(
       const s = skills.get(id);
       return s?.type === 'passive' && s.priorityRounds !== undefined && round <= s.priorityRounds;
     });
-  const sortBySpeed = (a: UnitState, b: UnitState): number => {
-    const sa = effectiveStat(a, 'speed', { ignoreExpired: true });
-    const sb = effectiveStat(b, 'speed', { ignoreExpired: true });
-    if (sb !== sa) return sb - sa;
-    const pos = POSITION_PRIORITY[a.general.position] - POSITION_PRIORITY[b.general.position];
-    if (pos !== 0) return pos;
-    return (tieBreaks?.get(a) ?? 0) - (tieBreaks?.get(b) ?? 0);
-  };
-  // 先手组：先比速度/站位；随后普通组同样排序。先手排完才轮到其他武将
-  const priority = turnOrder.filter((u) => u.alive && inPriority(u)).sort(sortBySpeed);
-  const rest = turnOrder.filter((u) => u.alive && !inPriority(u)).sort(sortBySpeed);
+  // 奇袭排在疾行等普通先手之前，同层按速度、站位、同速随机值决定。
+  const priority: UnitState[] = [];
+  const rest: UnitState[] = [];
+  for (const u of buildTurnOrder(turnOrder.filter(u => u.alive), tieBreaks, round)) {
+    (inPriority(u) ? priority : rest).push(u);
+  }
   return [...priority, ...rest];
 }
 

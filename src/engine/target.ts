@@ -137,7 +137,7 @@ function skillDistance(ctx: CombatContext, caster: UnitState, target: UnitState)
  *   `target_description`「有效距离内1-2 / 1-3 / 2-3个目标」逐条吻合；炬石「1-3」在距离 4 下几何上不可能
  *   只覆盖 1 人 ⇒ 计数在区间内取值，而非「有效距离内有几个打几个」）。
  *   **区间内的权重包内没有字段承载**（`prob_*` 是效果生效几率、`prob_series` 是伤害率序列且 33/34 组全空），
- *   现实取值按 `GROUP_COUNT_WEIGHTS`：`[2,3]`（select_type=34）= **2 目标 2/3、3 目标 1/3**（实测口径）；
+ *   三人可选时，`[2,3]` 的 AB、AC、BC、ABC 四种组合各占 1/4。
  *   未登记的区间（`[1,2]` 十面埋伏减伤段 / 翕处还张次段 / 休整、`[1,3]` 炬石）仍按闭区间均匀取。
  *   取证与待证事项见 `docs/逆向对拍/目标数语义-取证-2026-11-06.md`。
  * 单体模式：`random_single` = 距离内均匀随机（率土「敌军/友军单体」默认口径）、
@@ -176,7 +176,7 @@ export function skillTargets(
   if (mode === 'farthest') return [inRange[inRange.length - 1]];
 
   // group：有效距离内不放回均匀抽取 want 个（大赏三军「我军群体 2 目标」= 三选二，含自身但不强制选自己）
-  // 数组形式 = 包内 select_type 目标数区间；区间内权重见 GROUP_COUNT_WEIGHTS（`[2,3]` = 2:1）
+  // 先按组合数选人数，再从有效目标中等概率不放回抽取。
   const want = Array.isArray(groupCount)
     ? rollGroupCount(ctx.rng, groupCount[0], groupCount[1])
     : groupCount;
@@ -188,13 +188,11 @@ export function skillTargets(
  *
  * 包内只给**区间**（`select_type = 32 + 下限` / `attack_max` = 上限），不给权重 —— 5 张表里没有任何字段
  * 承载它（逐字段排除见 `docs/逆向对拍/目标数语义-取证-2026-11-06.md` §五）。
- * 因此这里的数字全部是**实测口径，不是包内字段**：
- * - `2,3`（select_type=34「有效距离内 2-3 个目标」，89 个战法：辕门射戟 / 人中吕布 / 绝水遏敌 / 楚歌四起…）
- *   = 2 目标 **2/3**、3 目标 **1/3**（用户 2026-11-06 转达的实测结论）。
+ * `2,3` 有三种双人组合和一种三人组合，平均选中 2.25 人。
  * 未登记的区间（`1,2` / `1,3`）退回闭区间均匀取值（最大熵假设，未被实测修正）。
  */
 export const GROUP_COUNT_WEIGHTS: Readonly<Record<string, readonly number[]>> = {
-  '2,3': [2, 1],
+  '2,3': [3, 1],
 };
 
 /** 取区间权重表；未登记、长度不匹配或有非正值时返回 null（= 均匀） */

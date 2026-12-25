@@ -740,6 +740,8 @@ export type SkillOutput =
   | {
       kind: 'random_pick';
       count: number;
+      /** 铁戟金戈、兵行巧变按已选目标数使用两人或三人效果。 */
+      byTargetCount?: true;
       options: SkillOutput[][];
     }
   /**
@@ -1439,6 +1441,8 @@ export interface PursuitSkill extends BaseSkill {
 /** 指挥战法 */
 export interface CommandSkill extends BaseSkill {
   type: 'command';
+  /** 准备阶段另选固定敌军供受击判定，物理与策略伤害共用（知己知彼）。 */
+  enemyHurtGroupCount?: number;
   triggerRate: 1;
   targetMode: TargetMode;
   /** 指挥战法释放阶段：prep=一类（准备阶段释放一次，按准备时兵力/属性结算）；round=二类（正式回合武将行动时判定，看实时数据） */
@@ -2002,6 +2006,8 @@ export interface OnHurtConfig {
   /** 钩子生效回合窗口（空城 endRound:2） */
   startRound?: number;
   endRound?: number;
+  /** 效果延续到下一回合受击者开始行动之前（空城）。 */
+  untilNextRoundAct?: boolean;
   /** 只对这些站位的受伤者触发（美人计「前 4 回合**前锋**首次受到伤害时进入规避状态」） */
   victimPositions?: Position[];
   /**
